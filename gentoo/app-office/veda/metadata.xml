@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>haschka@users.noreply.github.com</email>
+		<name>haschka</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">haschka/veda</remote-id>
+		<bugs-to>https://github.com/haschka/veda/issues</bugs-to>
+	</upstream>
+	<longdescription>
+		Veda is a minimal presentation tool: text, images and vector shapes
+		anywhere on the slide, smart guides with numeric measurements,
+		first-class SVG, and transitions that morph every shape sharing an
+		id into its new place.  Geometry is resolution independent; Arabic
+		text is shaped by Pango/HarfBuzz.  Ships a headless --render and
+		--pdf mode and a --selftest mode used by make check.
+	</longdescription>
+</pkgmetadata>
