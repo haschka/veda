@@ -48,8 +48,13 @@
  * the interface keeps its proportions on any display. The initial values
  * apply to headless mode (--render, --selftest).
  */
-extern double bar_h;          /* toolbar / status bar height               */
-extern double pad;            /* padding inside bars, boxes and rows       */
+extern double bar_h;          /* top bar / bottom bar height: row_h + pad  */
+extern double pad;            /* round(line_h / 4)                         */
+extern double line_h;         /* ascent + descent of the interface font    */
+extern double char_w;         /* its digit width                           */
+extern double ui_row_h;       /* line_h + pad: one row of a list           */
+extern double lw;             /* max(1, round(dpi / 96)): every hairline   */
+extern double ui_scale;       /* C-x C-= / C-x C--, 1 = DejaVu Sans Mono 8 */
 /*
  * Screen-space tolerances also follow the interface font: a handle stays
  * grabbable and a snap stays close on a 4K panel at Xft.dpi 220, where the
@@ -76,9 +81,12 @@ typedef struct { double r, g, b, a; } Color;
                              ((((hex)>>8)&0xff)/255.0), \
                              (((hex)&0xff)/255.0), (a) }
 
-/* nebu palette: black UI, white ink, cyan accent */
-extern const Color c_bg;       /* 0x000000 window background      */
-extern const Color c_bg2;      /* 0x101010 bars, panel chrome     */
+/* the palette of nebu, pinsel, xfiles, netglobe and ~/.Xresources
+   (see INTERFACE.md): black, white ink, #66ccff */
+extern const Color c_bg;       /* 0x000000 every background       */
+extern const Color c_bg2;      /* 0x101010 a header row, never a bar */
+extern const Color c_hdr_sel;  /* 0x0f2a38 current row, chip backing */
+extern const Color c_region;   /* 0x245a75 an active text region  */
 extern const Color c_fg;       /* 0xffffff ink                    */
 extern const Color c_text;     /* 0xe6e6e6 body text              */
 extern const Color c_dim;      /* 0x7a7a7a dimmed                 */
@@ -89,8 +97,8 @@ extern const Color c_sel;      /* accent @ 0.16 selection fill    */
 extern const Color c_warn;     /* 0xffff66 distances, prompts     */
 extern const Color c_err;      /* 0xff6666 errors                 */
 extern const Color c_ok;       /* 0x66ff66 done                   */
-extern const Color c_master;   /* 0xcc66ff master slide           */
-extern const Color c_guide;    /* guide lines while dragging      */
+extern const Color c_master;   /* 0xcc66ff master slide (c_magenta) */
+extern const Color c_guide;    /* guide lines while dragging: c_warn */
 extern const Color c_slide;    /* 0xffffff slide background       */
 
 /* ------------------------------------------------------------------- types */
@@ -204,6 +212,7 @@ typedef struct App {
   XIM          xim;
   XIC          xic;
   Atom         wm_delete;
+  Window       focus;         /* the window of ours with the keyboard  */
   PangoFontMap    *fontmap;
   PangoContext    *pctx;      /* for UI text (draw_text) */
   PangoFontDescription *ui_font;
@@ -217,6 +226,7 @@ typedef struct App {
   int   cur;                  /* current slide index                 */
   int   edit_master;          /* editor edits the master slide       */
   int   quit_armed;           /* quit needs a 2nd press when dirty   */
+  int   new_armed;            /* so does a new presentation          */
 
   /* editor view */
   Tool  tool;
@@ -236,7 +246,8 @@ typedef struct App {
   double dist_ids[4];         /* -1 = slide edge, else obj index     */
   /* inline text editing */
   int   editing;
-  int   help;                 /* the on-canvas help overlay, 0 off       */
+  int   help;                 /* the help pane of the editor, 0 closed   */
+  double help_scroll;         /* its offset, px                          */
   int   caret;                /* byte index into obj->text               */
   int   sel_anchor;           /* other end of the selection, -1 = none   */
   /* panel */
@@ -250,6 +261,8 @@ typedef struct App {
   char  prompt_label[64];
   char  prompt_buf[1024];
   int   prompt_sel;           /* cursor byte offset in prompt_buf    */
+  int   prompt_win;           /* W_EDIT / W_PANEL: shows completions */
+  int   prompt_complete;      /* CMP_NONE / CMP_FILES / CMP_COMMANDS */
 
   /* status message */
   char  message[512];
@@ -321,12 +334,49 @@ double dpi_from_xrm(Display *dpy);    /* Xft.dpi or 96               */
 
 void msg(App *a, const Color *c, const char *fmt, ...)
      __attribute__((format(printf, 3, 4)));
-/* bottom bar: prompt (editing) or message; 1 = drew a prompt         */
-int  msg_bar_draw(App *a, cairo_t *cr, double x, double y, double w);
+
+/*
+ * The frame of a window (INTERFACE.md section 3): a top bar with the app
+ * chip and a c_accent rule (white when the window has no focus), and a
+ * bottom bar that is the echo area and the minibuffer.
+ */
+double chip(cairo_t *cr, const char *s, double x, double y, double h,
+            const Color *fg, const Color *bg);
+void top_bar_draw(App *a, cairo_t *cr, Window win, double w,
+                  const char *thing, int dirty, const char *detail,
+                  const Color *detail_c, const char *right);
+/* which: W_EDIT / W_PANEL; state may be NULL; right is drawn dim */
+void bottom_bar_draw(App *a, cairo_t *cr, int which, double y, double w,
+                     const char *state, const Color *state_c,
+                     const char *right);
+/* the completions above the bottom bar of the window the prompt is in */
+void completions_draw(App *a, cairo_t *cr, int which, double bottom,
+                      double w);
+/* a section heading: dim label, c_grid rule to x + w */
+void heading(cairo_t *cr, const char *s, double x, double y, double w);
+
+/* completion kinds of the minibuffer */
+enum { CMP_NONE = 0, CMP_FILES = 1, CMP_COMMANDS = 2, CMP_ISEARCH = 3 };
 void prompt_begin(App *a, int actor, const char *label, const char *init);
 /* returns 0 not ours, 1 consumed, 2 accepted (value in prompt_buf),
    3 canceled */
 int  prompt_key(App *a, XKeyEvent *e);
+void prompt_refresh(App *a);          /* the candidates follow the text  */
+
+/* the kill ring (16 entries, emacs's): see util.c                    */
+void kill_command_begin(void);      /* a command starts: kill/yank boundary */
+void kill_push(const char *s, size_t n, int dir); /* dir <0 prepends     */
+void kill_set(const char *s, size_t n);           /* kill_push(s, n, 1)  */
+int  kill_empty(void);
+const char *kill_get(void);         /* the newest kill, "" when none        */
+const char *kill_yank(void);        /* C-y: the newest, marks a yank        */
+const char *kill_yank_pop(void);    /* M-y: the next older; NULL: no yank   */
+int  kill_ring_size(void);
+/* utf-8 steps and words, for the text keys of the editor and prompt   */
+int  u8_prev(const char *s, int i);
+int  u8_next(const char *s, int i);
+int  word_fwd(const char *s, int i);
+int  word_back(const char *s, int i);
 
 /* XIM text input: utf8 bytes in buf, keysym in ks; return len or -1   */
 int  im_lookup(App *a, XKeyEvent *e, char *buf, int n, KeySym *ks);
@@ -419,7 +469,9 @@ typedef enum {
   IC_SEL = 0, IC_TXT, IC_RECT, IC_RRECT, IC_ELL, IC_LINE, IC_ARROW,
   IC_TRI, IC_STAR, IC_IMG, IC_SVG, IC_DUP, IC_DEL, IC_FR, IC_BK,
   IC_FONT, IC_SIZE, IC_CLR, IC_DIR, IC_FIT,
-  IC_ALN_L, IC_ALN_C, IC_ALN_R, IC_NOFILL, IC_STROKE, IC_N
+  IC_ALN_L, IC_ALN_C, IC_ALN_R, IC_NOFILL, IC_STROKE,
+  IC_VEDA,                    /* the window icon: a slide on a stand */
+  IC_N
 } IconId;
 
 /* neon SVG icon rendered at px x px, transparent, tinted by col; the
@@ -431,7 +483,28 @@ cairo_surface_t *icon_surface(int id, int px, const Color *col);
 void editor_draw(App *a);
 void editor_button(App *a, XButtonEvent *e, int press);
 void editor_motion(App *a, XMotionEvent *e);
-void editor_key(App *a, XKeyEvent *e);       /* returns via redraw     */
+void editor_key(App *a, XKeyEvent *e);  /* typing into a text object  */
+/* the commands of the canvas and of the text being typed (keys.c)    */
+enum {
+  EC_MORPH = 1, EC_NEXT_OBJ, EC_PREV_OBJ, EC_NUDGE_L, EC_NUDGE_R,
+  EC_NUDGE_U, EC_NUDGE_D, EC_SIZE_UP, EC_SIZE_DOWN, EC_FLIP_LINE,
+  EC_KILL_OBJ, EC_COPY_OBJ, EC_YANK_OBJ, EC_EDIT_TEXT, EC_DESELECT,
+  EC_TALK_LENGTH,
+  ET_FWD_CHAR, ET_BACK_CHAR, ET_NEXT_LINE, ET_PREV_LINE, ET_FWD_WORD,
+  ET_BACK_WORD, ET_BOL, ET_EOL, ET_BOT, ET_EOT, ET_DEL_CHAR, ET_BACK_DEL,
+  ET_KILL_WORD, ET_BACK_KILL_WORD, ET_KILL_LINE, ET_KILL_REGION,
+  ET_COPY_REGION, ET_YANK, ET_YANK_POP, ET_SET_MARK, ET_MARK_ALL, ET_NEWLINE,
+  ET_FINISH, ET_QUIT
+};
+void editor_cmd(App *a, int op, int arg);
+/* C-s / C-r: incremental search of the text of the slides (editor.c)  */
+void editor_isearch_begin(App *a, int dir);  /* opens the minibuffer   */
+void editor_isearch_update(App *a);          /* the string was edited  */
+void editor_isearch_next(App *a, int dir);   /* C-s / C-r again        */
+void editor_isearch_done(App *a, int keep);  /* RET: 1, C-g: 0         */
+void editor_tool(App *a, int tool, int arg);
+const char *editor_tool_name(int tool);
+double editor_help_w(App *a);         /* width of the help pane, 0 shut */
 void editor_paste_primary(App *a);    /* middle click; main.c calls it */
 void primary_request(App *a);         /* ask the PRIMARY owner for text*/
 void editor_prompt_accept(App *a, const char *val);
@@ -487,8 +560,12 @@ int  picker_key(App *a, XKeyEvent *e);
 void panel_draw(App *a);
 void panel_button(App *a, XButtonEvent *e, int press);
 void panel_motion(App *a, XMotionEvent *e);
-void panel_key(App *a, XKeyEvent *e);
+
 void panel_prompt_accept(App *a, const char *val);
+enum { PC_NEXT = 1, PC_PREV, PC_FIRST, PC_LAST, PC_ADD, PC_DEL, PC_DUP,
+       PC_UP, PC_DOWN, PC_MASTER, PC_QUIT };
+void panel_cmd(App *a, int op, int arg);
+void panel_show_cur(App *a);                 /* scroll to a->cur       */
 
 /* ----------------------------------------------------------- tools.c */
 
@@ -516,5 +593,41 @@ int  app_open_path(App *a, const char *path);
 int  app_save(App *a, const char *path_or_null);
 void app_quit(App *a);                       /* honors quit_armed      */
 int  app_focus(Window win);        /* keyboard for win; 0 = it was refused */
+/* the prompts main.c answers itself */
+enum { MP_NONE = 0, MP_SAVEAS = 1, MP_OPEN = 2, MP_COMMAND = 3,
+       MP_DESCRIBE = 4, MP_ISEARCH = 5 };
+void app_ask(App *a, int which, const char *label, const char *init,
+             int complete);
+void app_undo(App *a);
+void app_new_cmd(App *a);                    /* asks again when dirty  */
+void app_text_scale(App *a, double f);       /* 0 = reset              */
+
+/* ------------------------------------------------------------ keys.c */
+
+/*
+ * The keys are emacs's (INTERFACE.md section 5): a table of key
+ * sequences and a table of named commands, M-x runs any of them, C-h k
+ * and C-h f describe them and the help pane lists them.
+ */
+enum { CX_CANVAS = 1, CX_TEXT = 2, CX_PANEL = 4, CX_ALL = 7 };
+/* a key event in emacs notation ("C-x", "M-<", "S-<left>"); 0 for a
+   modifier alone */
+int  key_name(XKeyEvent *e, char *out, size_t n);
+extern int keys_shift;     /* the key had an S- no entry asked for: extend */
+void keys_press(App *a, XKeyEvent *e, Window win);
+int  keys_run(App *a, const char *name);   /* 0: no such command     */
+void keys_describe_fn(App *a, const char *name);
+const char *keys_pending(void);            /* "C-x" while one waits   */
+int  keys_describing(void);
+/* the keys of a command, "C-x C-s, C-z"; ctx 0 = every context      */
+void keys_for(const char *cmd, int ctx, char *out, size_t n);
+const char *keys_lookup(const char *seq, int ctx);  /* command or NULL */
+int  keys_is_prefix(const char *seq, int ctx);
+int  cmd_count(void);
+int  keys_selfcheck(void);         /* keys naming no command; 0 = good */
+const char *cmd_name(int i);
+const char *cmd_doc(const char *name);
+void help_draw(App *a, cairo_t *cr, double x, double y, double w, double h);
+void help_scroll_by(App *a, double dy);
 
 #endif /* VEDA_H */

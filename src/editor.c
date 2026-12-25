@@ -52,8 +52,6 @@ static int undo_live;                 /* undo already taken for the drag  */
 static Time dbl_t;                    /* last click, for double clicks    */
 static double dbl_x, dbl_y;
 
-static const Color c_tag = RGBA(0xcc66ff, 0.18);   /* MASTER tag backing   */
-
 /* the picker defaults for the next object, see the end of this file */
 static void use_defaults(Obj *o);
 
@@ -86,27 +84,36 @@ editor_sel(App *a)
 
 /* ------------------------------------------------------------------- view */
 
+/* the help pane on the right of the canvas: about 46 characters */
+double
+editor_help_w(App *a)
+{
+  return a->help ? round(fmin(fmax(char_w * 46, a->screen_w * 0.3),
+                              a->screen_w * 0.45)) : 0;
+}
+
 /* scale k plus the window position of the slide origin. The canvas runs
-   from y = 0 to the bottom bar; all chrome lives in other windows. The
-   slide is always centered in it: free view and zooming start from there
-   and move it away again. */
+   from the top bar to the bottom bar, and to the help pane when it is
+   open. The slide is always centered in it: free view and zooming start
+   from there and move it away again. */
 static void
 view(App *a, double *ox, double *oy, double *k)
 {
   Doc *d = &a->doc;
-  double ch = a->screen_h - bar_h, kw, kh;
+  double ch = a->screen_h - 2 * bar_h, cw = a->screen_w - editor_help_w(a);
+  double kw, kh;
 
   *k = a->zoom > 0 ? a->zoom : 0.5;
   if (d->w > 0 && d->h > 0) {
     if (a->view_fit) {
       double m = bar_h * 2.25;      /* breathing room, in lines of UI text  */
-      kw = (a->screen_w - m) / d->w;
+      kw = (cw - m) / d->w;
       kh = (ch - m) / d->h;
       *k = kw < kh ? kw : kh;
       if (*k <= 0) *k = 0.05;
     }
-    *ox = (a->screen_w - d->w * *k) / 2;
-    *oy = (ch - d->h * *k) / 2;
+    *ox = (cw - d->w * *k) / 2;
+    *oy = bar_h + (ch - d->h * *k) / 2;
     return;
   }
   *ox = 0; *oy = 0;
@@ -348,7 +355,12 @@ static void
 ask(App *a, int kind, const char *label, const char *init)
 {
   pending = kind;
+  a->prompt_win = W_EDIT;
   prompt_begin(a, ACT_EDITOR, label, init ? init : "");
+  if (kind == PM_IMG || kind == PM_SVG) {
+    a->prompt_complete = CMP_FILES;
+    prompt_refresh(a);
+  }
 }
 
 /* prompt for a font / size / color / outline width of the selection */
@@ -372,9 +384,8 @@ ask_obj(App *a, int kind)
   if (kind == PM_CLR)
     snprintf(init, sizeof init, "#%02x%02x%02x",
              (int)(o->r * 255), (int)(o->g * 255), (int)(o->b * 255));
-  ask(a, kind, kind == PM_FONT ? "Font (e.g. \"Noto Sans Arabic 36\"):"
-      : kind == PM_SIZE ? "Size:" : kind == PM_STROKE ? "Outline width:"
-      : "Color (#rrggbb):", init);
+  ask(a, kind, kind == PM_FONT ? "font" : kind == PM_SIZE ? "size"
+      : kind == PM_STROKE ? "outline width" : "color #rrggbb", init);
 }
 
 static void
@@ -702,13 +713,6 @@ text_delete(Obj *o, int *caret, int dir)
   else memmove(o->text + c, o->text + j, n - j + 1);
 }
 
-static void
-caret_move(App *a, Obj *o, int dir)
-{
-  if (!o->text) return;
-  a->caret = dir < 0 ? u_prev(o->text, caret_clamp(o, a->caret))
-                     : u_next(o->text, caret_clamp(o, a->caret));
-}
 
 /* up / down: keep the caret x and step one line */
 static void
@@ -759,12 +763,6 @@ text_place(PangoLayout *lay, Obj *o, double *s, double *bx, double *by)
   *by = (o->h - ph * *s) / 2 - lo.y * *s;
 }
 
-/* the caret ends a selection; the caret already sits at one of its ends */
-static void
-collapse_sel(App *a)
-{
-  a->sel_anchor = -1;
-}
 
 /* typing, deleting or pasting over a selection removes it first */
 static void
@@ -827,7 +825,7 @@ start_edit(App *a, Obj *o, double p[2])
   undo_push(a);
   a->editing = 1;
   a->drag = DRAG_NONE;
-  msg(a, &c_ok, "Type text, Esc when done");
+  msg(a, &c_ok, "typing - ESC or C-g finishes");
 }
 
 static void
@@ -850,7 +848,7 @@ new_text(App *a, double x, double y)
   a->sel_anchor = -1;
   a->tool = TOOL_SELECT;
   a->doc.dirty = 1;
-  msg(a, &c_ok, "Type text, Esc when done");
+  msg(a, &c_ok, "typing - ESC or C-g finishes");
 }
 
 /* ---------------------------------------------------------------- actions */
@@ -865,8 +863,8 @@ void
 editor_action(App *a, int act)
 {
   switch (act) {
-  case ACT_IMG:  ask(a, PM_IMG, "Image path:", ""); break;
-  case ACT_SVG:  ask(a, PM_SVG, "SVG path:", ""); break;
+  case ACT_IMG:  ask(a, PM_IMG, "insert image", ""); break;
+  case ACT_SVG:  ask(a, PM_SVG, "insert svg", ""); break;
   case ACT_DUP:  dup_sel(a); break;
   case ACT_DEL:  del_sel(a); break;
   case ACT_FR:   reorder(a, 1); break;
@@ -883,8 +881,8 @@ editor_action(App *a, int act)
   case ACT_FIT:
     if (a->view_fit) unfit(a);           /* keeps the scale, no jump */
     else a->view_fit = 1;
-    msg(a, &c_dim, a->view_fit ? "Fit slide to window"
-        : "Free view: wheel zooms, middle button pans");
+    msg(a, &c_dim, a->view_fit ? "the slide fits the window"
+        : "free view - the wheel zooms, the middle button pans");
     break;
   default: break;
   }
@@ -911,20 +909,7 @@ bottom_info(App *a, cairo_t *cr, Obj *sel, char *line, size_t n)
     snprintf(line, n, "%.0f,%.0f %.0fx%.0f %.0f\xC2\xB0",
              sel->x, sel->y, sel->w, sel->h, sel->rot * 180 / M_PI);
   w = text_w_mono(cr, line) + 2 * pad;
-  if (w > a->screen_w * 0.72) return 0;         /* leave the message room */
   return w;
-}
-
-/* the master-editing badge floats top-left over the canvas */
-static void
-draw_master_chip(App *a, cairo_t *cr)
-{
-  double mw;
-
-  if (!a->edit_master) return;
-  mw = text_w_mono(cr, "MASTER") + 4 * pad;
-  fill_rect(cr, pad, pad, mw, bar_h, &c_tag);
-  draw_text_mono(cr, "MASTER", 3 * pad, pad, mw - 4 * pad, 0, &c_master);
 }
 
 /* ---------------------------------------------------------------- drawing */
@@ -1008,8 +993,8 @@ guide_chip(App *a, cairo_t *cr, const char *s, double cx, double cy,
   (void)a;
   cx = fmin(fmax(cx, x0 + cw / 2), x0 + sw - cw / 2);
   cy = fmin(fmax(cy, y0 + half), y0 + sh - half);
-  fill_rect(cr, cx - cw / 2, cy - half, cw, 2 * half, &c_bg2);
-  outline(cr, cx - cw / 2, cy - half, cw, 2 * half, 1, &c_dim, 0);
+  fill_rect(cr, cx - cw / 2, cy - half, cw, 2 * half, &c_bg);
+  outline(cr, cx - cw / 2, cy - half, cw, 2 * half, lw, &c_dim, 0);
   draw_text_mono(cr, s, cx - w / 2, cy - bar_h / 2, w + 1, 0, &c_warn);
 }
 
@@ -1098,67 +1083,6 @@ draw_guides(App *a, cairo_t *cr, Obj *sel, double x0, double y0,
   }
 }
 
-/*
- * The help overlay. One line in the status bar is one line: it gets an
- * ellipsis and nothing else, so the help is a page of short lines over the
- * slide instead. Its own width comes from the widest line and its pitch is
- * bar_h, so it reads the same on a laptop and on a 4K panel.
- */
-static const char *help_line[][10] = {    /* each page: lines, then NULL */
-  { "V select     T text     R rectangle",
-    "Q rounded rect     E ellipse     L line     A arrow",
-    "triangle and star in the palette on the right",
-    "I inserts an image     S inserts an SVG (relative to the document)",
-    "drag moves - handles resize - the top handle rotates",
-    "] [ bring forward, send backward - Ctrl+Z undo",
-    "drag inside edited text selects - middle click pastes that",
-    "Ctrl+D copies - Ctrl+Shift+D copies to the next slide",
-    "wheel zooms - middle button pans - M fits the slide",
-    NULL },
-  { "F font picker     C color picker",
-    "Ctrl+L, Ctrl+E, Ctrl+R align the text - D right-to-left",
-    "+ - text size - Ctrl+T outline width - Ctrl+F fill on/off",
-    "a shape's outline stays opaque while its fill can be clear",
-    "Ctrl+S save - Ctrl+Shift+S save as - Ctrl+O open",
-    "Ctrl+P presents: Escape exits, right arrow next",
-    "m and p switch which screen shows what",
-    "Ctrl+I gives the talk a length - it counts down when presenting",
-    "in the slides window: n adds, Ctrl+D duplicates, Delete removes",
-    NULL },
-};
-static const char *help_title[] = { "Create and edit", "Style and show" };
-
-static void
-draw_help(App *a, cairo_t *cr, double x0, double y0, double sw, double sh)
-{
-  const char **ln = help_line[a->help >= 1 && a->help <= 2 ? a->help - 1 : 0];
-  const char *title = help_title[a->help >= 1 && a->help <= 2 ? a->help - 1 : 0];
-  double bw = 0, bh, x = x0 + pad, y = y0 + pad, bt;
-  int n;
-
-  for (n = 0; ln[n]; n++) {
-    double w = text_w(cr, ln[n]);
-    if (w > bw) bw = w;
-  }
-  bw = fmax(bw, text_w(cr, title) * 2.0);
-  bw = fmax(fmin(bw + 4 * pad, sw - 2 * pad), 0);
-  bh = fmax(fmin((n + 3) * bar_h + 2 * pad, sh - 2 * pad), 0);
-
-  bt = y;
-  fill_rect(cr, x, bt, bw, bh, &(Color){ 0, 0, 0, 0.86 });
-  outline(cr, x, bt, bw, bh, 1, &c_accent, 0);
-  y += pad;
-  draw_text(cr, title, x + 2 * pad, y, bw - 4 * pad, 0, &c_accent);
-  y += bar_h;
-  /* a short window clamps the box: drop the lines that no longer fit,
-     but always keep the footer inside */
-  for (n = 0; ln[n] && y + 2 * bar_h <= bt + bh; n++, y += bar_h)
-    draw_text(cr, ln[n], x + 2 * pad, y, bw - 4 * pad, 0, &c_text);
-  if (y + bar_h > bt + bh) y = fmax(bt + pad, bt + bh - bar_h);
-  draw_text(cr, "? for the other page - any key closes this one",
-            x + 2 * pad, y, bw - 4 * pad, 0, &c_dim);
-}
-
 void
 editor_draw(App *a)
 {
@@ -1192,7 +1116,7 @@ editor_draw(App *a)
 
   /* --- slide (master below it), clipped to the canvas */
   cairo_save(cr);
-  cairo_rectangle(cr, 0, 0, a->screen_w, ch);
+  cairo_rectangle(cr, 0, bar_h, a->screen_w - editor_help_w(a), ch - bar_h);
   cairo_clip(cr);
   {
     /* the frame around the slide has to survive a black slide: a dark
@@ -1294,21 +1218,28 @@ editor_draw(App *a)
   }
   cairo_restore(cr);
 
-  /* --- bottom bar last: message on the left, selection on the right */
-  draw_master_chip(a, cr);
+  /* --- the frame: top bar, help pane, completions, bottom bar */
   {
-    char line[192];
-    double iw = bottom_info(a, cr, o, line, sizeof line);
-    msg_bar_draw(a, cr, 0, a->screen_h - bar_h, a->screen_w - iw);
-    if (iw > 0) {
-      fill_rect(cr, a->screen_w - iw, a->screen_h - bar_h, iw, bar_h, &c_bg2);
-      draw_text_mono(cr, line, a->screen_w - iw + pad, a->screen_h - bar_h,
-                iw - pad + 1, 0, &c_dim);
-    }
-  }
+    const char *p = a->doc.path, *base = strrchr(p, '/');
+    char detail[64], right[192], line[192];
+    double hw = editor_help_w(a);
 
-  /* the help overlay belongs to the canvas, above everything on it */
-  if (a->help) draw_help(a, cr, x0, y0, sw, sh);
+    base = base ? base + 1 : (*p ? p : "untitled");
+    if (a->edit_master) snprintf(detail, sizeof detail, "master");
+    else snprintf(detail, sizeof detail, "slide %d/%d", a->cur + 1, a->doc.n);
+    snprintf(right, sizeof right, "%s   %.0f%%", editor_tool_name(a->tool),
+             k * 100);
+    top_bar_draw(a, cr, a->win_edit, a->screen_w, base, a->doc.dirty, detail,
+                 a->edit_master ? &c_master : &c_dim, right);
+    if (hw > 0) help_draw(a, cr, a->screen_w - hw, bar_h, hw, ch - bar_h);
+    completions_draw(a, cr, W_EDIT, a->screen_h - bar_h, a->screen_w);
+    line[0] = 0;
+    bottom_info(a, cr, o, line, sizeof line);
+    bottom_bar_draw(a, cr, W_EDIT, a->screen_h - bar_h, a->screen_w,
+                    a->editing ? "text" : a->edit_master ? "master" : "edit",
+                    a->editing ? &c_ok : a->edit_master ? &c_master : &c_accent,
+                    line);
+  }
 
   /* the font / colour panel floats over the canvas and is the last thing
      painted, so nothing can draw over it */
@@ -1443,11 +1374,14 @@ editor_button(App *a, XButtonEvent *e, int press)
   int i, hi;
 
   if (picker_button(a, e, press)) return;    /* the panel owns the click */
-  if (a->help) {                        /* a click only closes the help */
-    a->help = 0;
-    redraw(W_EDIT);
+  if (a->help && e->x >= a->screen_w - editor_help_w(a)) {  /* the pane */
+    if (press && (e->button == 4 || e->button == 5)) {
+      help_scroll_by(a, (e->button == 4 ? -3 : 3) * ui_row_h);
+      redraw(W_EDIT);
+    }
     return;
   }
+  if (press && e->y < bar_h && a->drag == DRAG_NONE) return;  /* top bar */
   if (!s) return;
   undo_live = 0;
 
@@ -1799,193 +1733,500 @@ nudge(App *a, int dx, int dy, int step)
   a->doc.dirty = 1;
 }
 
+/*
+ * A key that is text, typed into the text box being edited; keys.c sends
+ * only those here, every command goes through the keymap.
+ */
 void
 editor_key(App *a, XKeyEvent *e)
 {
+  Obj *o = editor_sel(a);
+  char buf[64], *cp;
+  KeySym ks = NoSymbol;
+  int n;
+
+  if (e->type != KeyPress || !a->editing) return;
+  if (!o || o->type != OBJ_TEXT) { a->editing = 0; redraw(W_EDIT); return; }
+  n = im_lookup(a, e, buf, sizeof buf - 1, &ks);
+  if (n <= 0) return;                      /* the IME is not done        */
+  buf[n] = 0;
+  if ((unsigned char)buf[0] < 0x20 || buf[0] == 0x7f) return;
+  kill_sel(a, o);
+  for (cp = buf; *cp; cp++)
+    if (*cp == '\r') *cp = '\n';
+  text_insert(o, buf, &a->caret);
+  a->doc.dirty = 1;
+  redraw(W_EDIT);
+}
+
+static const char *tool_nm[] = {
+  [TOOL_SELECT] = "select", [TOOL_TEXT] = "text", [TOOL_RECT] = "rectangle",
+  [TOOL_RRECT] = "rounded rectangle", [TOOL_ELLIPSE] = "ellipse",
+  [TOOL_LINE] = "line", [TOOL_ARROW] = "arrow", [TOOL_TRI] = "triangle",
+  [TOOL_STAR] = "star", [TOOL_IMAGE] = "image", [TOOL_SVG] = "svg"
+};
+
+const char *
+editor_tool_name(int tool)
+{
+  return tool >= 0 && tool < (int)(sizeof tool_nm / sizeof *tool_nm) &&
+         tool_nm[tool] ? tool_nm[tool] : "";
+}
+
+void
+editor_tool(App *a, int tool, int arg)
+{
+  (void)arg;
+  if (a->editing) commit_edit(a);
+  a->tool = (Tool)tool;
+  msg(a, &c_dim, "tool: %s", editor_tool_name(tool));
+}
+
+/* the start of the line the caret is on, and its end */
+static int
+line_start(const char *t, int c)
+{
+  while (c > 0 && t[c - 1] != '\n') c--;
+  return c;
+}
+
+static int
+line_end(const char *t, int c)
+{
+  int n = (int)strlen(t);
+  while (c < n && t[c] != '\n') c++;
+  return c;
+}
+
+/*
+ * cut the bytes [from, to) of a text; keep: also into the kill ring, 1 a
+ * kill forward (joins after the previous kill), -1 a kill backward (joins
+ * before it). from > to is a kill backward too, as kill-region with the
+ * caret before the mark.
+ */
+static void
+text_cut(App *a, Obj *o, int from, int to, int keep)
+{
+  int n = (int)strlen(o->text), back = keep < 0 || from > to;
+  if (from > to) { int t = from; from = to; to = t; }
+  if (from < 0) from = 0;
+  if (to > n) to = n;
+  if (to <= from) return;
+  if (keep) kill_push(o->text + from, (size_t)(to - from), back ? -1 : 1);
+  memmove(o->text + from, o->text + to, (size_t)(n - to + 1));
+  a->caret = from;
+  a->sel_anchor = -1;
+  a->doc.dirty = 1;
+}
+
+/* ---------------------------------------------------------------- isearch */
+
+/*
+ * C-s / C-r, emacs's incremental search, over the text of every slide: the
+ * string is typed in the minibuffer, and each change jumps to the first
+ * text box at or after the match shown (before it, for C-r), across the
+ * slides. The match is shown as the region of that text box: the editor
+ * types into it while the search is open, so RET leaves the caret at the
+ * end of the match, ready to type, and C-g goes back to where the search
+ * started. Lower case matches both cases, as emacs's case-fold-search.
+ */
+static struct {
+  int dir;                      /* 1 C-s, -1 C-r                          */
+  int ms, mo, moff, mlen;       /* the match shown: slide, object, byte;  */
+                                /* ms < 0: none yet                       */
+  int failing, wrapped;
+  int cur0, sel0, master0;      /* where it started                       */
+  char last[256];               /* the previous search: C-s C-s takes it  */
+} isr = { .ms = -1 };
+
+static int
+is_fold(const char *pat)
+{
+  for (const char *p = pat; *p; p++) if (isupper((unsigned char)*p)) return 0;
+  return 1;
+}
+
+static int
+is_match(const char *t, const char *pat, int fold)
+{
+  for (; *pat; t++, pat++) {
+    if (!*t) return 0;
+    if (fold ? tolower((unsigned char)*t) != tolower((unsigned char)*pat)
+             : *t != *pat) return 0;
+  }
+  return 1;
+}
+
+/* the text of object o of slide s, NULL when it has none */
+static const char *
+is_text(App *a, int s, int o)
+{
+  Slide *sl;
+  if (s < 0 || s >= a->doc.n) return NULL;
+  sl = a->doc.slides[s];
+  if (o < 0 || o >= sl->n) return NULL;
+  if (sl->objs[o]->type != OBJ_TEXT || !sl->objs[o]->text) return NULL;
+  return sl->objs[o]->text;
+}
+
+/*
+ * The first match at or after (s, o, off) going forward, the last one at or
+ * before it going back; 1 and the match in isr when found.
+ */
+static int
+is_find(App *a, const char *pat, int s, int o, int off, int dir)
+{
+  int fold = is_fold(pat), plen = (int)strlen(pat);
+  if (!plen) return 0;
+  for (; dir > 0 ? s < a->doc.n : s >= 0; s += dir) {
+    Slide *sl = s >= 0 && s < a->doc.n ? a->doc.slides[s] : NULL;
+    if (!sl) continue;
+    if (o == INT_MAX) o = sl->n - 1;
+    for (; dir > 0 ? o < sl->n : o >= 0; o += dir) {
+      const char *t = is_text(a, s, o);
+      int n = t ? (int)strlen(t) : 0, i;
+      if (t) {
+        if (off == INT_MAX) off = n;
+        if (dir > 0) {
+          for (i = off < 0 ? 0 : off; i + plen <= n; i++)
+            if ((t[i] & 0xc0) != 0x80 && is_match(t + i, pat, fold)) goto hit;
+        } else {
+          for (i = off > n - plen ? n - plen : off; i >= 0; i--)
+            if ((t[i] & 0xc0) != 0x80 && is_match(t + i, pat, fold)) goto hit;
+        }
+      }
+      off = dir > 0 ? 0 : INT_MAX;
+      continue;
+    hit:
+      isr.ms = s; isr.mo = o; isr.moff = i; isr.mlen = plen;
+      return 1;
+    }
+    o = dir > 0 ? 0 : INT_MAX;
+  }
+  return 0;
+}
+
+/* put the slide, the text box and the region of the match on screen */
+static void
+is_show(App *a)
+{
+  if (isr.ms < 0) return;
+  a->edit_master = 0;
+  a->cur = isr.ms;
+  a->sel = isr.mo;
+  a->editing = 1;
+  a->sel_anchor = isr.moff;
+  a->caret = isr.moff + isr.mlen;
+  a->drag = DRAG_NONE;
+  panel_show_cur(a);
+}
+
+static void
+is_origin(App *a)
+{
+  a->editing = 0;
+  a->sel_anchor = -1;
+  a->edit_master = isr.master0;
+  a->cur = isr.cur0 < a->doc.n ? isr.cur0 : a->doc.n - 1;
+  a->sel = isr.sel0;
+  panel_show_cur(a);
+}
+
+static void
+is_label(App *a)
+{
+  snprintf(a->prompt_label, sizeof a->prompt_label, "%s%s%s",
+           isr.failing ? "failing " : "", isr.wrapped ? "wrapped " : "",
+           isr.dir > 0 ? "i-search" : "i-search backward");
+}
+
+void
+editor_isearch_begin(App *a, int dir)
+{
+  if (!a->doc.n) { msg(a, &c_dim, "no slides to search"); return; }
+  if (a->editing) commit_edit(a);
+  isr.dir = dir;
+  isr.ms = -1;
+  isr.failing = isr.wrapped = 0;
+  isr.cur0 = a->cur;
+  isr.sel0 = a->sel;
+  isr.master0 = a->edit_master;
+  a->prompt_win = W_EDIT;
+  app_ask(a, MP_ISEARCH, "i-search", "", CMP_ISEARCH);
+  is_label(a);
+}
+
+/* the string changed: the match shown, or the place it started, onwards */
+void
+editor_isearch_update(App *a)
+{
+  const char *pat = a->prompt_buf;
+  int s, o, off;
+  if (!*pat) {
+    isr.ms = -1;
+    isr.failing = 0;
+    is_origin(a);
+  } else {
+    if (isr.ms >= 0) s = isr.ms, o = isr.mo, off = isr.moff;
+    else if (isr.dir > 0) s = isr.cur0, o = isr.sel0 > 0 ? isr.sel0 : 0, off = 0;
+    else s = isr.cur0, o = isr.sel0 >= 0 ? isr.sel0 : INT_MAX, off = INT_MAX;
+    isr.failing = !is_find(a, pat, s, o, off, isr.dir);
+    if (!isr.failing) is_show(a);
+    else if (isr.ms < 0) is_origin(a);
+  }
+  is_label(a);
+  redraw(W_EDIT | W_PANEL);
+}
+
+/* C-s / C-r once more: the next match that way, round the deck once */
+void
+editor_isearch_next(App *a, int dir)
+{
+  const char *pat = a->prompt_buf;
+  int found;
+  if (!*pat) {                              /* C-s C-s: the last search */
+    if (!isr.last[0]) { msg(a, &c_dim, "no previous search"); return; }
+    snprintf(a->prompt_buf, sizeof a->prompt_buf, "%s", isr.last);
+    a->prompt_sel = (int)strlen(a->prompt_buf);
+    isr.dir = dir;
+    editor_isearch_update(a);
+    return;
+  }
+  if (dir != isr.dir) {                     /* turning round stays put */
+    isr.dir = dir;
+    is_label(a);
+    redraw(W_EDIT | W_PANEL);
+    return;
+  }
+  if (isr.failing) {                        /* again at the end: wrap */
+    found = dir > 0 ? is_find(a, pat, 0, 0, 0, 1)
+                    : is_find(a, pat, a->doc.n - 1, INT_MAX, INT_MAX, -1);
+    if (found) isr.wrapped = 1, msg(a, &c_warn, "wrapped");
+  } else if (isr.ms < 0)
+    found = 0;
+  else
+    found = is_find(a, pat, isr.ms, isr.mo, isr.moff + dir, dir);
+  isr.failing = !found;
+  if (found) is_show(a);
+  else msg(a, &c_err, "failing i-search: %s - C-%c again wraps", pat,
+           dir > 0 ? 's' : 'r');
+  is_label(a);
+  redraw(W_EDIT | W_PANEL);
+}
+
+void
+editor_isearch_done(App *a, int keep)
+{
+  if (*a->prompt_buf)
+    snprintf(isr.last, sizeof isr.last, "%.255s", a->prompt_buf);
+  if (keep && isr.ms >= 0 && is_text(a, isr.ms, isr.mo)) {
+    is_show(a);
+    undo_push(a);                    /* typing starts here, as start_edit */
+    a->sel_anchor = -1;
+    msg(a, &c_dim, "found - typing at the match, C-g finishes");
+  } else {
+    is_origin(a);
+    if (!keep) msg(a, &c_dim, "quit");
+  }
+  isr.ms = -1;
+  redraw(W_EDIT | W_PANEL);
+}
+
+/* where the last C-y put its text, for M-y to replace it */
+static Obj *yank_obj;
+static int yank_at;
+
+/* the commands of the text box being typed into */
+static void
+text_cmd(App *a, Obj *o, int op)
+{
+  const char *t;
+  int c, motion = 1, old;
+
+  if (!o->text) o->text = xstrdup("");
+  t = o->text;
+  c = caret_clamp(o, a->caret);
+  old = c;
+  switch (op) {
+  case ET_FWD_CHAR:  a->caret = u8_next(t, c); break;
+  case ET_BACK_CHAR: a->caret = u8_prev(t, c); break;
+  case ET_NEXT_LINE: caret_line(a, o, 1); break;
+  case ET_PREV_LINE: caret_line(a, o, -1); break;
+  case ET_FWD_WORD:  a->caret = word_fwd(t, c); break;
+  case ET_BACK_WORD: a->caret = word_back(t, c); break;
+  case ET_BOL:       a->caret = line_start(t, c); break;
+  case ET_EOL:       a->caret = line_end(t, c); break;
+  case ET_BOT:       a->caret = 0; break;
+  case ET_EOT:       a->caret = (int)strlen(t); break;
+  default: motion = 0; break;
+  }
+  if (motion) {
+    /* S-motion starts a region where the caret was, as in emacs */
+    if (keys_shift && a->sel_anchor < 0) a->sel_anchor = old;
+    return;
+  }
+  switch (op) {
+  case ET_DEL_CHAR:
+    if (a->sel_anchor >= 0 && a->sel_anchor != c) kill_sel(a, o);
+    else text_delete(o, &a->caret, 1), a->doc.dirty = 1;
+    break;
+  case ET_BACK_DEL:
+    if (a->sel_anchor >= 0 && a->sel_anchor != c) kill_sel(a, o);
+    else text_delete(o, &a->caret, -1), a->doc.dirty = 1;
+    break;
+  case ET_KILL_WORD:      text_cut(a, o, c, word_fwd(t, c), 1); break;
+  case ET_BACK_KILL_WORD: text_cut(a, o, word_back(t, c), c, -1); break;
+  case ET_KILL_LINE: {
+    int e = line_end(t, c);
+    text_cut(a, o, c, e == c && t[e] == '\n' ? e + 1 : e, 1);  /* joins */
+    break;
+  }
+  case ET_KILL_REGION:
+  case ET_COPY_REGION:
+    if (a->sel_anchor < 0 || a->sel_anchor == c) {
+      msg(a, &c_dim, "no region - C-SPC sets the mark");
+      break;
+    }
+    if (op == ET_COPY_REGION) {
+      int lo = c < a->sel_anchor ? c : a->sel_anchor;
+      int hi = c < a->sel_anchor ? a->sel_anchor : c;
+      kill_push(t + lo, (size_t)(hi - lo), c < a->sel_anchor ? -1 : 1);
+      a->sel_anchor = -1;
+      msg(a, &c_ok, "copied");
+    } else
+      text_cut(a, o, a->sel_anchor, c, 1);
+    break;
+  case ET_YANK:
+    if (kill_empty()) {                   /* nothing cut here: PRIMARY */
+      a->paste_pend = 1;
+      primary_request(a);
+      break;
+    }
+    kill_sel(a, o);
+    yank_obj = o;
+    yank_at = a->caret;
+    text_insert(o, kill_yank(), &a->caret);
+    a->doc.dirty = 1;
+    break;
+  case ET_YANK_POP: {
+    const char *k = kill_yank_pop();
+    if (!k || yank_obj != o || yank_at > a->caret) {
+      msg(a, &c_dim, "the previous key was not a yank - C-y yanks first");
+      break;
+    }
+    text_cut(a, o, yank_at, a->caret, 0);
+    text_insert(o, k, &a->caret);
+    a->doc.dirty = 1;
+    msg(a, &c_dim, "kill ring: %d entries", kill_ring_size());
+    break;
+  }
+  case ET_SET_MARK:
+    a->sel_anchor = c;
+    msg(a, &c_dim, "mark set");
+    break;
+  case ET_MARK_ALL:
+    a->sel_anchor = 0;
+    a->caret = (int)strlen(t);
+    break;
+  case ET_NEWLINE:
+    kill_sel(a, o);
+    text_insert(o, "\n", &a->caret);
+    a->doc.dirty = 1;
+    break;
+  case ET_QUIT:                     /* the region first, then the box */
+    if (a->sel_anchor >= 0 && a->sel_anchor != c) { a->sel_anchor = -1; break; }
+    /* FALLTHROUGH */
+  case ET_FINISH:
+    commit_edit(a);
+    break;
+  default: break;
+  }
+}
+
+/* the commands of the canvas and the text box; keys.c names them */
+void
+editor_cmd(App *a, int op, int arg)
+{
   Slide *s = editor_slide(a);
   Obj *o = editor_sel(a);
-  char buf[64];
-  KeySym ks = NoSymbol;
-  int n = 0, ctrl, shift, k = 0;
+  int step = arg > 0 ? arg : 1;
 
-  if (e->type != KeyPress || !s) return;
-  if (a->help) {                        /* any key closes the help */
-    a->help = 0;
-    redraw(W_EDIT);
-    return;
-  }
-  if (a->prompt_on) return;                   /* util.c owns the prompt  */
-  n = im_lookup(a, e, buf, sizeof buf - 1, &ks);
-  if (n > 0) buf[n] = 0;
-  else {
-    buf[0] = 0;
-    if (n < 0 && ks == NoSymbol) return;      /* the IME is not done     */
-    n = 0;
-  }
-  ctrl = e->state & ControlMask;
-  shift = e->state & ShiftMask;
-  k = ks < 128 ? tolower((int)ks) : 0;
-  if (ctrl && !k && buf[0] >= 1 && buf[0] <= 26) k = 'a' + buf[0] - 1;
-
-  /* ---- inline text editing ---- */
-  if (a->editing) {
-    if (!o || o->type != OBJ_TEXT) { a->editing = 0; redraw(W_EDIT); return; }
-    switch (ks) {
-    case XK_Escape:   commit_edit(a); break;
-    case XK_Return: case XK_KP_Enter:
-      kill_sel(a, o);
-      text_insert(o, "\n", &a->caret); a->doc.dirty = 1; break;
-    case XK_BackSpace:
-      if (a->sel_anchor >= 0 && a->sel_anchor != a->caret) kill_sel(a, o);
-      else text_delete(o, &a->caret, -1), a->doc.dirty = 1;
-      break;
-    case XK_Delete:
-      if (a->sel_anchor >= 0 && a->sel_anchor != a->caret) kill_sel(a, o);
-      else text_delete(o, &a->caret, 1), a->doc.dirty = 1;
-      break;
-    case XK_Left:      collapse_sel(a); caret_move(a, o, -1); break;
-    case XK_Right:     collapse_sel(a); caret_move(a, o, 1);  break;
-    case XK_Up:        collapse_sel(a); caret_line(a, o, -1); break;
-    case XK_Down:      collapse_sel(a); caret_line(a, o, 1);  break;
-    case XK_Home:      collapse_sel(a); a->caret = 0; break;
-    case XK_End:       collapse_sel(a);
-                       a->caret = o->text ? (int)strlen(o->text) : 0; break;
-    default:
-      if (ctrl) {
-        /* typing wins, but the three alignments work in place: the
-           caret stays where it is, the paragraph moves under it */
-        if (k == 'l') editor_set_align(a, ALIGN_LEFT);
-        else if (k == 'e') editor_set_align(a, ALIGN_CENTER);
-        else if (k == 'r') editor_set_align(a, ALIGN_RIGHT);
-        break;
-      }
-      if (n > 0 && !ctrl && (unsigned char)buf[0] >= 0x20 && buf[0] != 0x7f) {
-        char *cp;
-        kill_sel(a, o);
-        for (cp = buf; *cp; cp++)
-          if (*cp == '\r') *cp = '\n';
-        text_insert(o, buf, &a->caret);
-        a->doc.dirty = 1;
-      }
+  if (op >= ET_FWD_CHAR) {
+    if (!a->editing || !o || o->type != OBJ_TEXT) {
+      msg(a, &c_dim, "not typing in a text box - RET or a double click starts");
+      return;
     }
+    text_cmd(a, o, op);
     redraw(W_EDIT);
     return;
   }
-
-  /* ---- commands ---- */
-  switch (ks) {
-  case XK_Escape:
-    a->sel = -1; a->drag = DRAG_NONE;
-    a->n_gx = a->n_gy = 0; a->has_dist = 0;
-    redraw(W_EDIT);
-    return;
-  case XK_Delete: case XK_BackSpace:
-    del_sel(a); redraw(W_EDIT | W_PANEL); return;
-  case XK_Tab:
-    cycle_sel(a, shift ? -1 : 1); redraw(W_EDIT); return;
-  case XK_Left:  nudge(a, -1, 0, shift ? 10 : 1); redraw(W_EDIT); return;
-  case XK_Right: nudge(a, 1, 0, shift ? 10 : 1);  redraw(W_EDIT); return;
-  case XK_Up:    nudge(a, 0, -1, shift ? 10 : 1); redraw(W_EDIT); return;
-  case XK_Down:  nudge(a, 0, 1, shift ? 10 : 1);  redraw(W_EDIT); return;
-  case XK_plus: case XK_equal:
-    step_size(a, 1.15); redraw(W_EDIT); return;
-  case XK_minus: case XK_underscore:
-    step_size(a, 1 / 1.15); redraw(W_EDIT); return;
-  case XK_bracketright: reorder(a, 1);  redraw(W_EDIT | W_PANEL); return;
-  case XK_bracketleft:  reorder(a, -1); redraw(W_EDIT | W_PANEL); return;
-  }
-
-  if (ctrl) {
-    switch (k) {
-    case 'z':
-      a->editing = 0; a->drag = DRAG_NONE;
-      if (undo_undo(a)) {
-        a->sel = -1;
-        msg(a, &c_ok, "undo");
-        redraw(W_EDIT | W_PANEL);
-      } else
-        msg(a, &c_dim, "nothing to undo");
-      break;
-    case 'd':
-      if (shift) morph_copy(a); else dup_sel(a);
-      redraw(W_EDIT | W_PANEL);
-      break;
-    case 'c':
-      if (a->clip) obj_free(a->clip);
-      a->clip = o ? obj_copy(o, 0) : NULL;
-      msg(a, o ? &c_ok : &c_err, o ? "copied" : "nothing selected");
-      break;
-    case 'v':
-      if (!a->clip) { msg(a, &c_err, "clipboard empty"); break; }
-      {
-        Obj *cp = obj_copy(a->clip, 0);
-        undo_push(a);
-        cp->x = (a->doc.w - cp->w) / 2;
-        cp->y = (a->doc.h - cp->h) / 2;
-        slide_add(s, cp, -1);
-        a->sel = s->n - 1;
-        a->doc.dirty = 1;
-        msg(a, &c_ok, "pasted at center");
-        redraw(W_PANEL);
-      }
-      break;
-    case 'x':
-      if (!o) { msg(a, &c_err, "nothing selected"); break; }
-      if (a->clip) obj_free(a->clip);
-      a->clip = obj_copy(o, 0);
-      del_sel(a);
-      msg(a, &c_ok, "cut");
-      redraw(W_PANEL);
-      break;
-    case 'l': editor_set_align(a, ALIGN_LEFT);   break;
-    case 'e': editor_set_align(a, ALIGN_CENTER); break;
-    case 'r': editor_set_align(a, ALIGN_RIGHT);  break;
-    case 'f': editor_toggle_fill(a);             break;
-    case 't': editor_ask_stroke(a);              break;
-    case 'i': {
-      char init[16] = "";
-      if (a->doc.duration > 0)
-        snprintf(init, sizeof init, "%d:%02d",
-                 (int)a->doc.duration / 60, (int)fmod(a->doc.duration, 60.0));
-      ask(a, PM_DURATION, "Talk length in minutes, or m:s (0 ends it): ",
-          init);
-      break;
-    }
-    default: break;
-    }
-    redraw(W_EDIT);
-    return;
-  }
-
-  switch (k) {
-  case 'v': a->tool = TOOL_SELECT; break;
-  case 't': a->tool = TOOL_TEXT; break;
-  case 'r': a->tool = TOOL_RECT; break;
-  case 'q': a->tool = TOOL_RRECT; break;
-  case 'e': a->tool = TOOL_ELLIPSE; break;
-  case 'l': a->tool = TOOL_LINE; break;
-  case 'a': a->tool = TOOL_ARROW; break;
-  case 'f': picker_open(a, PICK_FONT); break;
-  case 'c': picker_open(a, PICK_COLOR); break;
-  case 'm': editor_action(a, ACT_FIT); break;
-  case 'i': editor_action(a, ACT_IMG); break;
-  case 's': editor_action(a, ACT_SVG); break;
-  case 'd': toggle_rtl(a); break;
-  case 'g': {
-    Obj *sel = editor_sel(a);
-    if (sel && sel->type == OBJ_SHAPE &&
-        (sel->shape == SHAPE_LINE || sel->shape == SHAPE_ARROW)) {
-      sel->line_up = !sel->line_up;
+  if (!s) return;
+  switch (op) {
+  case EC_MORPH: morph_copy(a); break;
+  case EC_NEXT_OBJ: cycle_sel(a, 1); break;
+  case EC_PREV_OBJ: cycle_sel(a, -1); break;
+  case EC_NUDGE_L: nudge(a, -1, 0, step); break;
+  case EC_NUDGE_R: nudge(a, 1, 0, step); break;
+  case EC_NUDGE_U: nudge(a, 0, -1, step); break;
+  case EC_NUDGE_D: nudge(a, 0, 1, step); break;
+  case EC_SIZE_UP: step_size(a, 1.15); break;
+  case EC_SIZE_DOWN: step_size(a, 1 / 1.15); break;
+  case EC_FLIP_LINE:
+    if (o && o->type == OBJ_SHAPE &&
+        (o->shape == SHAPE_LINE || o->shape == SHAPE_ARROW)) {
+      o->line_up = !o->line_up;
       a->doc.dirty = 1;
-      msg(a, &c_ok, "diagonal %s", sel->line_up ? "bottom-left to top-right"
-                                                : "top-left to bottom-right");
+      msg(a, &c_ok, "diagonal %s", o->line_up ? "bottom-left to top-right"
+                                              : "top-left to bottom-right");
     } else
       msg(a, &c_err, "select a line or arrow");
+    break;
+  case EC_COPY_OBJ:
+  case EC_KILL_OBJ:
+    if (!o) { msg(a, &c_err, "nothing selected"); break; }
+    if (a->clip) obj_free(a->clip);
+    a->clip = obj_copy(o, 0);
+    if (op == EC_KILL_OBJ) { del_sel(a); msg(a, &c_ok, "cut"); }
+    else msg(a, &c_ok, "copied");
+    break;
+  case EC_YANK_OBJ:
+    if (!a->clip) { msg(a, &c_err, "nothing copied - M-w copies, C-w cuts"); break; }
+    {
+      Obj *cp = obj_copy(a->clip, 0);
+      undo_push(a);
+      cp->x = (a->doc.w - cp->w) / 2;
+      cp->y = (a->doc.h - cp->h) / 2;
+      slide_add(s, cp, -1);
+      a->sel = s->n - 1;
+      a->doc.dirty = 1;
+      msg(a, &c_ok, "pasted at the centre");
+    }
+    break;
+  case EC_EDIT_TEXT:
+    if (!o || o->type != OBJ_TEXT) { msg(a, &c_err, "select a text box"); break; }
+    if (!o->text) o->text = xstrdup("");
+    undo_push(a);
+    a->editing = 1;
+    a->caret = (int)strlen(o->text);
+    a->sel_anchor = -1;
+    a->drag = DRAG_NONE;
+    msg(a, &c_ok, "typing - ESC or C-g finishes");
+    break;
+  case EC_DESELECT:
+    a->sel = -1; a->drag = DRAG_NONE;
+    a->n_gx = a->n_gy = 0; a->has_dist = 0;
+    break;
+  case EC_TALK_LENGTH: {
+    char init[16] = "";
+    if (a->doc.duration > 0)
+      snprintf(init, sizeof init, "%d:%02d",
+               (int)a->doc.duration / 60, (int)fmod(a->doc.duration, 60.0));
+    ask(a, PM_DURATION, "talk length (min or m:s, 0 ends it)", init);
     break;
   }
   default: break;
   }
-  redraw(W_EDIT);
+  redraw(W_EDIT | W_PANEL);
 }
 
 /* ------------------------------------------------------------------ prompt */

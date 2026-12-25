@@ -1,8 +1,11 @@
 # Veda
 
 A minimal presentation tool for X11 — C, cairo, pango, librsvg,
-jansson, XRandR. Black background, cyan accent, monospaced read-outs, in the
-spirit of [nebu](https://github.com/haschka/nebu).
+jansson, XRandR. Black, white text, `#66ccff`, DejaVu Sans Mono and emacs keys,
+like its siblings [nebu](https://github.com/haschka/nebu),
+[pinsel](https://github.com/haschka/pinsel),
+[xfiles](https://github.com/haschka/xfiles) and
+[netglobe](https://github.com/haschka/global-network).
 
 ![Veda editing a slide](docs/screenshot.png)
 
@@ -23,15 +26,15 @@ with images and SVG as well as shapes.
 
 How you use it:
 
-* select an object, press `Ctrl+Shift+D` — it is copied to the next slide under
+* select an object, press `C-c D` — it is copied to the next slide under
   the **same id** (a slide is added when there is none); move, resize, rotate or
   recolour it there;
-* `Ctrl+P` and step with the right arrow — the difference animates;
+* `C-c C-p` (or `<f5>`) and step with the right arrow — the difference animates;
 * `dup` in the slide list copies a whole slide with its ids, which is the other
   way to set up a moving scene.
 
 Objects that should *not* morph just get a fresh id (delete and redraw them,
-or duplicate with plain `Ctrl+D`, which re-ids).
+or duplicate with `C-c d`, which re-ids).
 
 ## Principal properties
 
@@ -58,7 +61,7 @@ or duplicate with plain `Ctrl+D`, which re-ids).
   XIM/IBus source — with a keysym fallback when the input method gives nothing.
 * **Presenter view on a real second screen.** XRandR monitors are named; the
   projection fills one, the presenter window on the other shows current slide,
-  next slide, an elapsed clock and — when the talk got a length (`Ctrl+I`) —
+  next slide, an elapsed clock and — when the talk got a length (`C-c l`) —
   that length counting down, yellow for the last minute, red once it is over.
   `m` and `p` switch which screen shows what, and the HUD always says. Entering
   the presentation re-reads the monitors, so plugging in the projector late is
@@ -66,9 +69,10 @@ or duplicate with plain `Ctrl+D`, which re-ids).
 * **Master slide** (backgrounds, logos) edited over a ghost of the real slide;
   per-slide background colour; new documents are black slides with white ink —
   both settings, per slide and per object, nothing fixed.
-* **nebu's read-out font.** Status bars, prompts, indicator chips and the
-  presenter rows are set in nebu's DejaVu Sans Mono, so numbers do not jitter
-  when they change; buttons and labels stay proportional.
+* **One interface with its siblings.** The chrome is nebu's: DejaVu Sans Mono 8
+  at `Xft.dpi`, black bars set apart by hairlines, white text, `#66ccff` for
+  focus and selection. The keys are emacs's, with M-x, C-h k, C-h f and a help
+  pane, as in pinsel.
 * **Nothing flickers.** No window is painted directly: every window keeps a
   back buffer and only the finished picture reaches the screen in one blit —
   no flash on caret blink, no tear on a morph frame.
@@ -121,80 +125,140 @@ manifest` first if your repository does not use thin manifests. The ebuild
 pulls in `dev-vcs/git`, autoconf/automake and every library listed above by
 itself.
 
-## Windows
+## The interface
 
-Four windows, each with its own bar: the **editor** (slide centered and
-fitted, a `MASTER` chip while the master is edited, the message left in the
-status bar and the font and `x y w h rot` of the selection right), the
-**slide list** (toolbar `+ add` `- del` `dup` `<` `>` `master` `show`, a card
-per slide, click selects, drag reorders), the floating **tool palette** (neon
-vector icons, no keyboard of its own, `fit` toggles fill-window/free-view) and
-the **font / colour panels** that open over the canvas (`f`, `c`). The palette's
-buttons toggle master mode, insert image/SVG, black the projection, help and
-present; the colour panel rings the colours already in the document and takes
-an exact hex value; the font panel filters while you type.
+veda shares its interface with nebu, pinsel, xfiles and netglobe: black, white
+text, `#66ccff`, the font DejaVu Sans Mono 8 at the resolution of `Xft.dpi`,
+every length derived from the font's line, and emacs keys with M-x. Each window
+has a **top bar**: the `veda` chip, the document, ` *` while it has unsaved
+changes, the slide and, on the right, the tool and the zoom. Its rule is
+`#66ccff` while the window has the keyboard and white when it has not, as fvwm
+draws a border and emacs a mode line. Each window also has a **bottom bar**,
+which is the echo area and the minibuffer. It shows the state (`edit`, `text`,
+`master`), messages and the selection's font and `x,y wxh rot`. Every prompt
+opens there, with completion of commands and file names listed above it.
+
+There are four windows. The **editor** shows the slide centred and fitted, and
+F1 opens the help pane on its right. The **slide list** has the buttons `add`
+`del` `dup` `up` `down` `master` `show` and a card per slide: a click selects
+and a drag reorders. The floating **tool palette** has neon vector icons and no
+keyboard of its own; pointing at a button names its command and keys. The
+**font / colour panels** open over the canvas (`f`, `c`); C-g closes them. The
+colour panel rings the colours already in the document and takes an exact hex
+value, and the font panel filters while you type. Each window carries a neon
+window icon, a slide on a stand.
 
 ## Keys
 
-| global (editor, slide list) | action |
-|---|---|
-| `Ctrl+S` / `Ctrl+Shift+S` | save / save as (prompt) |
-| `Ctrl+O` / `Ctrl+N` | open (prompt) / new document |
-| `Ctrl+P` / `Ctrl+Z` | present the current slide / undo (64 snapshots) |
-| `Ctrl+I` | the talk's length (minutes or `m:s`; the presenter counts it down) |
-| `Ctrl+Q` `Ctrl+W` | quit, asking again when unsaved |
-| `?` or `Ctrl+/` | help over the slide: `?` for the other page, any key closes |
+The keys are emacs's. Meta is Alt or Super. Prefix keys wait in the bottom bar
+(`C-x-`). **M-x** runs any command by name, `C-h k` tells what a key does,
+`C-h f` what a command does, and **F1** (or `C-h b`) lists every key in the
+help pane. That list is made from the keymap itself, so it is complete. The
+tables below are the main ones.
 
-| editor | action |
+| everywhere (editor, slide list) | command |
 |---|---|
-| `Esc` | deselect, or commit the text being edited |
-| `Delete` `Backspace` / `Tab` | delete the selection / cycle it (`Shift` back) |
-| arrows, `Shift`+arrows / `+` `-` | nudge 1 / 10 units / selected text ±15% |
-| `[` `]` | a step back / forward in the stack |
-| `v` `t` `r` `q` `e` `l` `a` | select, text, rect, rounded rect, ellipse, line, arrow |
-| `i` / `s` | insert an image / an SVG: a path relative to the document works (an `.svg` named at `i` is still inserted as an SVG) |
-| `f` `c` `d` `g` | font panel, color panel, toggle RTL, flip a line's diagonal |
-| `Ctrl+L` `Ctrl+E` `Ctrl+R` | align the text left, centered, right (also while typing) |
-| `Ctrl+F` / `Ctrl+T` | fill on, off / the outline width (prompt) |
-| `m` | fit the slide to the window |
-| `Ctrl+C` `X` `V` | copy, cut, paste (at the center) |
-| `Ctrl+D` / `Ctrl+Shift+D` | duplicate on this slide / morph copy to the next |
-| typing | edits a selected text (`Enter` newline, `Esc` done) |
+| `M-x` | execute-extended-command |
+| `C-g`, `ESC` | keyboard-quit: a prefix, the help, the text being typed, the region, the selection |
+| `C-x C-f` / `C-x C-s` / `C-x C-w` | find-file / save-buffer / write-file (file names complete with TAB) |
+| `C-c C-n` | new-presentation (asks again when unsaved) |
+| `C-x C-c` | quit (asks again when unsaved) |
+| `<f1>`, `C-h b`, `C-h ?` / `C-h k` / `C-h f` | help pane / describe-key / describe-function |
+| `C-s` / `C-r` | isearch-forward / isearch-backward: the text of every slide, as you type |
+| `C-/`, `C-_`, `C-x u`, `C-z` | undo (64 snapshots) |
+| `C-c C-p`, `<f5>` | present from the current slide |
+| `M-n` `M-p`, `C-x ]` `C-x [`, `<next>` `<prior>` | next / previous slide |
+| `M-<` `M->` | first / last slide |
+| `C-v` `M-v` | scroll the help pane, else next / previous slide |
+| `C-c n` / `C-c C-d` / `C-c C-k` | new-slide / duplicate-slide (ids kept: it morphs) / delete-slide |
+| `M-<up>` `M-<down>`, `C-c <up>` `C-c <down>` | move the slide up / down |
+| `C-c m` | toggle-master |
+| `C-c l` | set-talk-length (minutes or `m:s`; the presenter counts it down) |
+| `C-x C-=` `C-x C--` `C-x C-0` | the interface bigger, smaller, its own size |
 
-| slide list | action |
+| on the canvas | command |
 |---|---|
-| `Up` `Down`, `PgUp` `PgDn` | pick a slide (±1, ±3), `Enter` presents |
-| `Delete` / `Ctrl+D` `n` | delete the slide / duplicate / add a slide |
-| `m` / `Esc` | edit the master / drop a thumbnail drag |
+| `v` `t` `r` `q` `e` `l` `a` | tool: select, text, rectangle, rounded rectangle, ellipse, line, arrow (triangle and star: palette or M-x) |
+| `i`, `C-c i` / `s`, `C-c s` | insert an image / an SVG: a path relative to the document works |
+| `f`, `C-c f` / `c`, `C-c c` | font panel / colour panel |
+| `d` / `g` | toggle right-to-left / flip a line's diagonal |
+| `RET` | type into the selected text box |
+| `TAB` `<backtab>` | next / previous object |
+| `C-f` `C-b` `C-n` `C-p`, arrows | nudge 1 unit; `M-f` `M-b`, `S-`arrows: 10 |
+| `C-d`, `<delete>`, `DEL` | delete the object |
+| `C-w` / `M-w` / `C-y` | cut / copy / paste the object (at the centre) |
+| `C-c d` / `C-c D` | duplicate (a new id) / copy to the next slide with the same id: it morphs |
+| `]` `[` / `+` `-` | forward / backward in the stack; the text size ±15% |
+| `C-c C-l` `C-c C-e` `C-c C-r` | align the text left, centred, right (also while typing) |
+| `C-c C-f` / `C-c C-t` | fill on/off / the outline width |
+| `m`, `C-l` | fit the slide to the window, or the free view |
+
+| typing in a text box | command |
+|---|---|
+| `C-f` `C-b` `C-n` `C-p`, arrows / `M-f` `M-b` | a character, a line / a word |
+| `C-a` `C-e`, `<home>` `<end>` / `M-<` `M->` | the line's start, end / the text's start, end |
+| `C-d` `DEL` / `M-d` `M-DEL` / `C-k` | delete a character / kill a word / kill to the end of the line |
+| `C-SPC`, `C-@`, `S-`motion / `C-x h` | set the mark / the whole text is the region |
+| `C-w` / `M-w` / `C-y` | kill the region / copy it / yank (PRIMARY when nothing was killed) |
+| `M-y` | right after `C-y`: yank the next older kill instead (the kill ring keeps 16) |
+| `RET`, `C-j` | newline |
+| `C-g`, `ESC` | drop the region, then finish typing |
+
+| slide list | command |
+|---|---|
+| `C-n` `C-p`, `<down>` `<up>` | next / previous slide |
+| `RET` | present |
+| `n` / `d` / `m` | new slide / duplicate slide / toggle master |
+| `C-d`, `<delete>`, `DEL` | delete the slide |
 
 | presenting | action |
 |---|---|
-| `Right` `Down` `PgDn` `Enter` `Space`, click | next slide |
-| `Left` `Up` `PgUp`, right click | previous slide |
+| `<right>` `<down>` `<next>` `RET` `SPC`, `C-n` `C-f`, click | next slide |
+| `<left>` `<up>` `<prior>` `DEL`, `C-p` `C-b`, right click | previous slide |
 | `b` `r` | black the projection, reset the clocks |
 | `m` `p` | switch the screens (swap with exactly two) |
-| `Esc`, `q`, the EXIT corner | leave the presentation |
+| `ESC`, `q`, `C-g`, the exit corner | leave the presentation |
+
+| minibuffer | |
+|---|---|
+| `TAB` / `C-n` `C-p` | complete / choose a candidate |
+| `RET` / `C-g` | accept / cancel |
+| `C-a` `C-e` `C-f` `C-b` `M-f` `M-b` `C-d` `DEL` `M-DEL` `C-k` `C-y` `M-y` | edit, as in emacs; `C-u` clears, `~` is home |
+
+**Searching.** `C-s` opens the minibuffer as `i-search`: every letter typed jumps
+to the next slide whose text holds the string, and shows the match as the
+region of that text box. `C-s` / `C-r` again go to the next / previous match;
+at the last one the label says `failing`, and one more `C-s` starts over at the
+first slide (`wrapped`). Lower case matches both cases. `RET` stays at the match,
+typing into the box with the caret after it; `C-g` goes back to where the search
+began; any other key ends the search where it is and then does what it does.
+`C-s C-s` searches for the previous string again.
+
+**The kill ring** holds the last 16 kills of text (`C-k`, `C-w`, `M-w`, `M-d`,
+`M-DEL`, in text boxes and in the minibuffer). Kills in a row join into one, as
+in emacs, so `C-k C-k` yanks back as one piece; `M-y` right after `C-y` swaps
+the yanked text for the next older kill, round the ring. Cut and copied objects
+(`C-w` / `M-w` on the canvas) are kept apart from it.
 
 ## Mouse
 
 Drag moves, the 8 handles resize, the handle on the stalk rotates. A drag with a
 shape tool draws it, a click makes a box a quarter of the slide and returns to
-`SEL`. Double click edits text inline, right click selects without moving. While
-editing, a left drag inside that text selects a range — veda then owns the X11
-PRIMARY selection and other programs (xterm-like ones) can middle-click-paste
-it; middle-clicking in a veda text pastes whatever is PRIMARY at the caret. The
-wheel zooms at the pointer (`Ctrl` fine), a wheel outside the slide pans, a
-middle button drag pans (a middle click pastes, as just said); the palette's
-`fit` switches between filling the window and that free view, keeping the scale
-you are on. Prompts sit in the bottom bar: `Enter` accepts, `Esc` cancels,
-`Ctrl+U` clears, `~` is your home directory.
+the select tool. Double click edits text inline, right click selects without
+moving. While editing, a left drag inside that text selects a range — veda then
+owns the X11 PRIMARY selection and other programs (xterm-like ones) can
+middle-click-paste it; middle-clicking in a veda text pastes whatever is PRIMARY
+at the caret. The wheel zooms at the pointer (`Ctrl` fine), a wheel outside the
+slide pans, a middle button drag pans (a middle click pastes, as just said); the
+palette's `fit` switches between filling the window and that free view, keeping
+the scale you are on. The wheel over the help pane scrolls it.
 
 ## File format
 
 Saved atomically; relative `path`s resolve next to the document, which is also
 where an inserted image or SVG is looked for when it is typed in relative — the
 object stores what you typed, so moving a whole folder keeps it working. The
-optional `"duration"` (seconds) is the talk length from `Ctrl+I`. An image is
+optional `"duration"` (seconds) is the talk length from `C-c l`. An image is
 stretched into its box; an SVG keeps its proportions inside it and never paints
 outside it.
 
@@ -215,10 +279,9 @@ outside it.
 Select a text, press `f` and pick a family that has the glyphs — the panel
 shows every one of them in its own face, so an Arabic family is recognisable as
 Arabic before it is chosen. Press `d` for a right-to-left paragraph and
-`Ctrl+R` to align it right. Typing follows the system input source
-(XIM / IBus); shaping and bidi are pango's. While a text has the caret only
-`Ctrl+S`, `Ctrl+Q` and `Ctrl+W` are taken from the keyboard, so `?` lands in
-the text rather than on the help screen.
+`C-c C-r` to align it right. Typing follows the system input source
+(XIM / IBus); shaping and bidi are pango's. While a text has the caret every
+plain key is text: only keys with Control or Meta are commands.
 
 ## License
 

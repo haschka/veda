@@ -19,7 +19,7 @@
 #include "veda.h"
 #include <X11/extensions/Xrandr.h>
 
-#define HOT_W     (bar_h * 5.6) /* "EXIT" hot corner in the presenter window */
+#define HOT_W     (bar_h * 5.6) /* "exit" hot corner in the presenter window */
 #define HOT_H     (bar_h * 1.4)
 #define PLAIN_W   (bar_h * 45)  /* presenter window, single monitor          */
 #define PLAIN_H   (bar_h * 28)
@@ -278,7 +278,7 @@ draw_preview(App *a, cairo_t *cr, cairo_surface_t *srf,
 {
   double sa, iw, ih, k, sw, sh;
 
-  fill_rect(cr, x, y, w, h, &c_bg2);
+  fill_rect(cr, x, y, w, h, &c_bg);
   if(srf && w > 0 && h > 0 &&
      (sw = cairo_image_surface_get_width(srf)) > 0 &&
      (sh = cairo_image_surface_get_height(srf)) > 0) {
@@ -342,7 +342,7 @@ close_wins(App *a)
 static Window
 new_win(App *a, int x, int y, int w, int h, int over, const char *title)
 {
-  static char cls[] = APP_NAME;
+  static char name[] = "veda", cls[] = "Veda";
   XSetWindowAttributes swa;
   XClassHint ch;
   Window win;
@@ -358,7 +358,7 @@ new_win(App *a, int x, int y, int w, int h, int over, const char *title)
                       DefaultVisual(a->dpy, a->scr),
                       CWOverrideRedirect | CWEventMask | CWBackPixel |
                       CWBorderPixel, &swa);
-  ch.res_name = cls;
+  ch.res_name = name;
   ch.res_class = cls;
   XStoreName(a->dpy, win, title);
   XSetClassHint(a->dpy, win, &ch);
@@ -441,8 +441,8 @@ present_enter(App *a, int idx)
     XFlush(a->dpy);
   }
   if(a->xic) XSetICFocus(a->xic);
-  msg(a, &c_ok, "Presenting - Right: next, Esc: exit, "
-      "m/p: screens, b: black, r: reset clock");
+  msg(a, &c_ok, "presenting - <right> or SPC next, ESC or C-g leaves, "
+      "m p screens, b black, r resets the clock");
   redraw(W_PRES | W_PRESENTER);
 }
 
@@ -524,21 +524,21 @@ static void
 draw_presenter(App *a, cairo_t *cr, double W, double H)
 {
   Monitor m = mon_at(a, a->pres_mon), pm = mon_at(a, a->presenter_mon);
-  double bh, lx, lw, rx, rw, ny, nh, cy;
+  double bh, lx, lcol, rx, rw, ny, nh, cy;
   char buf[256];
 
   fill_rect(cr, 0, 0, W, H, &c_bg);
   bh = H - bar_h - 3 * pad;
   lx = pad;
-  lw = (W - 3 * pad) * 0.6;                       /* left 60 % */
-  rx = lx + lw + pad;
+  lcol = (W - 3 * pad) * 0.6;                     /* left 60 % */
+  rx = lx + lcol + pad;
   rw = W - rx - pad;
-  if(lw < 0) lw = 0;
+  if(lcol < 0) lcol = 0;
   if(rw < 0) rw = 0;
 
-  draw_preview(a, cr, a->prev_cur, lx, pad, lw, bh, &c_accent);
+  draw_preview(a, cr, a->prev_cur, lx, pad, lcol, bh, &c_accent);
 
-  draw_text(cr, "NEXT", rx, pad, fmax(rw - HOT_W, 0), 0, &c_dim);
+  draw_text(cr, "next", rx, pad, fmax(rw - HOT_W, 0), 0, &c_dim);
   ny = HOT_H + pad;           /* below the EXIT corner, never under it */
   nh = bh * 0.3;
   draw_preview(a, cr, a->prev_next, rx, ny, rw, nh, &c_frame);
@@ -560,8 +560,8 @@ draw_presenter(App *a, cairo_t *cr, double W, double H)
   snprintf(buf, sizeof buf, "%d / %d", a->doc.n ? a->pres_index + 1 : 0,
            a->doc.n);
   cy = draw_row(cr, buf, rx, cy, rw, &c_text);
-  if(a->pres_black) cy = draw_row(cr, "BLACK", rx, cy, rw, &c_err);
-  cy = draw_row(cr, "Right/Click next   Left prev   Esc exit", rx, cy,
+  if(a->pres_black) cy = draw_row(cr, "black", rx, cy, rw, &c_err);
+  cy = draw_row(cr, "<right> SPC click next   <left> previous   ESC q leave", rx, cy,
                 rw, &c_dim);
   cy = draw_row(cr, "b black   r reset clock   m/p switch screens", rx, cy,
                 rw, &c_dim);
@@ -571,9 +571,10 @@ draw_presenter(App *a, cairo_t *cr, double W, double H)
   draw_row(cr, buf, rx, cy, rw, &c_dim);
 
   /* the EXIT hot corner, top right, mirrors the click target */
-  fill_rect(cr, W - HOT_W, 0, HOT_W, HOT_H, &c_bg2);
-  draw_text(cr, "EXIT", W - HOT_W, 0, HOT_W, 1, &c_dim);
-  msg_bar_draw(a, cr, 0, H - bar_h, W);
+  fill_rect(cr, W - HOT_W, 0, HOT_W, HOT_H, &c_bg);
+  outline(cr, W - HOT_W, 0, HOT_W, HOT_H, lw, &c_grid, 0);
+  draw_text(cr, "exit", W - HOT_W, 0, HOT_W, 1, &c_dim);
+  bottom_bar_draw(a, cr, W_PRESENTER, H - bar_h, W, "show", &c_ok, NULL);
 }
 
 void
@@ -689,6 +690,12 @@ present_key(App *a, XKeyEvent *e, int which)
   else buf[0] = 0;
   c = (unsigned char)buf[0];
   if(c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  if(e->state & ControlMask) {           /* emacs's keys work here too */
+    if(ks == XK_g) { present_exit(a); return; }
+    if(ks == XK_n || ks == XK_f || ks == XK_v) { present_next(a, 1); return; }
+    if(ks == XK_p || ks == XK_b) { present_next(a, -1); return; }
+    return;
+  }
 
   switch(ks) {
   case XK_Right: case XK_Down: case XK_Next: case XK_Return: case XK_space:
@@ -715,7 +722,7 @@ present_key(App *a, XKeyEvent *e, int which)
     break;
   case 'r':
     a->pres_start = now_s();
-    msg(a, &c_dim, "Clock reset");
+    msg(a, &c_dim, "clock reset");
     redraw_one(W_PRESENTER);
     break;
   case 'm': cycle_mon(a, 1); break;

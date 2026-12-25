@@ -1,0 +1,141 @@
+.TH VEDA 1 2026-12-25 "veda 0.1.0" "User Commands"
+.SH NAME
+veda \- a minimal presentation tool for X11, with morph transitions
+.SH SYNOPSIS
+.B veda
+.RI [ file.veda ]
+.br
+.B veda \-\-render
+.I file
+.RI [ n ]
+.I out.png
+.br
+.B veda \-\-pdf
+.I file
+.RI [ outdir ]
+.br
+.B veda \-\-selftest
+.SH DESCRIPTION
+.B veda
+edits and shows presentations: slides with text, pictures, shapes and SVG at any
+place, stored as JSON. Objects that keep their id from one slide to the next
+.I morph
+between them when the show steps on.
+.PP
+veda shares its interface with nebu, pinsel, xfiles and netglobe: black, white
+text and #66ccff; the font DejaVu Sans Mono 8 at the resolution of
+.BR Xft.dpi ,
+with every length derived from it; a top bar with the
+.B veda
+chip whose rule is #66ccff while the window has the keyboard and white when it
+has not; a bottom bar that is the echo area and the minibuffer; and emacs keys,
+with M\-x for any command.
+.SH OPTIONS
+.TP
+.BI \-\-render " file \fR[\fPn\fR]\fP out.png"
+Write slide
+.I n
+(1 by default) to a PNG, without a display.
+.TP
+.BI \-\-pdf " file \fR[\fPoutdir\fR]\fP"
+Write every slide to its own one\-page PDF, without a display.
+.TP
+.B \-\-selftest
+Run the headless self test.
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.SH KEYS
+Meta is Alt or Super. F1 (or C\-h b) lists every key in a pane on the right of
+the editor; C\-h k describes a key and C\-h f a command.
+.SS Everywhere
+.TP
+.B M\-x
+run a command by its name, with completion
+.TP
+.BR C\-g ", " ESC
+leave a prefix, the help, the text being typed, the region or the selection
+.TP
+.BR "C\-x C\-f" ", " "C\-x C\-s" ", " "C\-x C\-w"
+open, save, save as (file names complete with TAB)
+.TP
+.B C\-x C\-c
+quit (asks again with unsaved changes)
+.TP
+.B C\-c C\-n
+a new presentation (asks again with unsaved changes)
+.TP
+.BR C\-/ ", " C\-_ ", " "C\-x u" ", " C\-z
+undo
+.TP
+.BR "C\-c C\-p" ", " <f5>
+present from the current slide
+.TP
+.BR M\-n ", " M\-p ", " "C\-x ]" ", " "C\-x [" ", " M\-< ", " M\->
+next, previous, first, last slide
+.TP
+.BR "C\-c n" ", " "C\-c C\-d" ", " "C\-c C\-k"
+new, duplicate, delete slide
+.TP
+.BR M\-<up> ", " M\-<down>
+move the slide
+.TP
+.B C\-c m
+edit the master slide, or the slides again
+.TP
+.B C\-c l
+the length of the talk
+.TP
+.BR "C\-x C\-=" ", " "C\-x C\-\-" ", " "C\-x C\-0"
+the interface bigger, smaller, its own size
+.TP
+.BR C\-s ", " C\-r
+incremental search of the text of every slide: each letter jumps to the next
+match, shown as the region of its text box; C\-s or C\-r again for the next or
+previous match, once more at the end to wrap round. RET stays at the match and
+types there, C\-g goes back to where the search began, any other key ends it
+and runs. Lower case matches both cases; C\-s C\-s repeats the last search.
+.SS On the canvas
+.TP
+.B v t r q e l a
+tools: select, text, rectangle, rounded rectangle, ellipse, line, arrow
+.TP
+.BR i ", " s
+insert an image, an SVG
+.TP
+.BR f ", " c ", " d ", " g
+font panel, colour panel, right\-to\-left, flip a line
+.TP
+.BR RET ", " TAB
+type into the selected text box; the next object
+.TP
+.BR "C\-f C\-b C\-n C\-p" ", arrows"
+nudge the selection (M\-f, M\-b and S\-arrows by 10)
+.TP
+.BR C\-d ", " DEL
+delete the object
+.TP
+.BR C\-w ", " M\-w ", " C\-y
+cut, copy, paste the object
+.TP
+.BR "C\-c d" ", " "C\-c D"
+duplicate; copy to the next slide with the same id, so that it morphs
+.TP
+.BR "C\-c C\-l" ", " "C\-c C\-e" ", " "C\-c C\-r"
+align the text left, centred, right
+.SS Typing in a text box
+The keys of emacs: C\-f C\-b C\-n C\-p M\-f M\-b C\-a C\-e M\-< M\-> to move,
+C\-d DEL M\-d M\-DEL C\-k to delete, C\-SPC and C\-x h for the region,
+C\-w M\-w C\-y to kill, copy and yank, M\-y right after C\-y for an older
+kill (the kill ring keeps the last 16; kills in a row join into one), RET for a
+new line, C\-g or ESC to finish.
+.SS Presenting
+Right, Space, RET, C\-n or a click: next; Left, C\-p: previous; b black,
+r reset the clock, m and p swap the screens; ESC, q or C\-g leaves.
+.SH FILES
+Presentations are JSON, saved atomically; relative paths resolve next to the
+document.
+.SH SEE ALSO
+.BR nebu (1),
+.BR pinsel (1),
+.BR xfiles (1)

@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <poll.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -29,6 +30,7 @@ App app;
 static Window focus_want;
 static double focus_t0;
 static void focus_retry(void);
+static void set_title(Window win, const char *title);
 
 /*
  * Starting geometry, like nebu's: the three windows together fill 90% of
@@ -101,10 +103,7 @@ initial_layout(int mon_x, int mon_y, int scr_w, int scr_h, int tool_w,
  * editor_prompt_accept() / panel_prompt_accept(); ours run with
  * ACT_NONE and are tracked here.
  */
-enum { MP_NONE = 0, MP_SAVEAS = 1, MP_OPEN = 2 };
-
-static int main_prompt;       /* MP_*: which prompt main.c owns      */
-static int new_armed;         /* Ctrl+N again: discard unsaved work  */
+static int main_prompt;       /* MP_* of veda.h: which prompt is ours */
 
 /* ----------------------------------------------------------------- redraw */
 
@@ -173,7 +172,7 @@ reset_ui(App *a)
   a->prompt_on = 0;
   a->prompt_actor = ACT_NONE;
   main_prompt = MP_NONE;
-  new_armed = 0;
+  a->new_armed = 0;
 }
 
 void
@@ -207,11 +206,13 @@ app_open_path(App *a, const char *path)
 }
 
 /* the bar has to show what we ask for: repaint both windows */
-static void
-ask(App *a, int which, const char *label, const char *init)
+void
+app_ask(App *a, int which, const char *label, const char *init, int complete)
 {
   main_prompt = which;
   prompt_begin(a, ACT_NONE, label, init);
+  a->prompt_complete = complete;
+  prompt_refresh(a);
   redraw(W_EDIT | W_PANEL);
 }
 
@@ -228,7 +229,7 @@ app_save(App *a, const char *path)
   } else if (a->doc.path[0]) {
     use = a->doc.path;
   } else {                            /* nowhere to save to: ask for one */
-    ask(a, MP_SAVEAS, "Save as: ", "untitled" DOC_EXT);
+    app_ask(a, MP_SAVEAS, "write file", "untitled" DOC_EXT, CMP_FILES);
     return 0;
   }
   r = doc_save(&a->doc, use);
@@ -244,7 +245,7 @@ app_quit(App *a)
 {
   if (a->doc.dirty && !a->quit_armed) {
     a->quit_armed = 1;
-    msg(a, &c_err, "unsaved changes - quit again to discard them");
+    msg(a, &c_warn, "modified - C-x C-c again quits");
     redraw(W_EDIT | W_PANEL);
     return;
   }
@@ -281,38 +282,8 @@ modifier_only(KeySym ks)
   }
 }
 
-/*
- * The keysym of an event without going through the input method: main.c
- * matches shortcuts only, and the text belongs to whoever handles this
- * same event afterwards through im_lookup().
- */
-static KeySym
-shortcut_sym(XKeyEvent *e)
-{
-  char buf[16];
-  KeySym ks = NoSymbol;
-
-  XLookupString(e, buf, (int)sizeof buf, &ks, NULL);
-  return ks;
-}
-
-/*
- * Help is one line of the status bar, so it is two: ? turns the page. The
- * bar ellipsizes what does not fit, at any resolution.
- */
-static int
-do_help(App *a)
-{
-  /* the overlay itself is drawn by editor.c; ? flips the page, any other
-     key closes it */
-  a->help = a->help == 1 ? 2 : 1;
-  msg(a, &c_dim, a->help == 1 ? "help: create and edit" : "help: style and show");
-  redraw(W_EDIT | W_PANEL);
-  return 0;
-}
-
-static void
-do_undo(App *a)
+void
+app_undo(App *a)
 {
   if (undo_undo(a)) {
     a->sel = -1;
@@ -324,13 +295,13 @@ do_undo(App *a)
   redraw(W_EDIT | W_PANEL);
 }
 
-/* Ctrl+N: unsaved work has to be thrown away on purpose */
-static void
-cmd_new(App *a)
+/* C-c C-n: unsaved work has to be thrown away on purpose */
+void
+app_new_cmd(App *a)
 {
-  if (a->doc.dirty && !new_armed) {
-    new_armed = 1;
-    msg(a, &c_err, "unsaved changes - Ctrl+N again to discard them");
+  if (a->doc.dirty && !a->new_armed) {
+    a->new_armed = 1;
+    msg(a, &c_warn, "modified - C-c C-n again starts an empty presentation");
     redraw(W_EDIT | W_PANEL);
     return;
   }
@@ -353,7 +324,17 @@ accept_prompt(App *a)
   a->prompt_on = 0;
   which = main_prompt;
   main_prompt = MP_NONE;
-  if (which) {
+  if (which == MP_COMMAND) {
+    a->prompt_actor = ACT_NONE;
+    if (*val) keys_run(a, val);
+  } else if (which == MP_ISEARCH) {
+    a->prompt_actor = ACT_NONE;
+    snprintf(a->prompt_buf, sizeof a->prompt_buf, "%s", val);
+    editor_isearch_done(a, 1);
+  } else if (which == MP_DESCRIBE) {
+    a->prompt_actor = ACT_NONE;
+    if (*val) keys_describe_fn(a, val);
+  } else if (which) {
     char *p = expand_home(val);
     a->prompt_actor = ACT_NONE;
     if (!*val) msg(a, &c_err, "no file name");
@@ -369,80 +350,56 @@ accept_prompt(App *a)
   redraw(W_EDIT | W_PANEL);       /* the bar is drawn in both windows */
 }
 
+/* the text scale: the interface font, and everything derived from it */
+void
+app_text_scale(App *a, double f)
+{
+  ui_scale = f > 0 ? ui_scale * f : 1;
+  if (ui_scale < 0.5) ui_scale = 0.5;
+  if (ui_scale > 4) ui_scale = 4;
+  setup_fonts(a);
+  msg(a, &c_dim, "interface at %.0f%%", ui_scale * 100);
+  redraw(W_EDIT | W_PANEL);
+  redraw(W_TOOLS);
+}
+
 static void
 on_key(XKeyEvent *e, Window win)
 {
   App *a = &app;
-  KeySym ks = shortcut_sym(e);
-  int ctrl = e->state & ControlMask, shift = e->state & ShiftMask;
   int ours = win == a->win_edit || win == a->win_panel;
-  int typing;
 
-  if (modifier_only(ks)) return;
+  if (modifier_only(XLookupKeysym(e, 0))) return;
 
   /* 1: an open prompt owns the keyboard until it is accepted or canceled */
-  if (a->prompt_on) {
+  if (a->prompt_on && ours) {
     int r = prompt_key(a, e);
+    if (r == 4) {                    /* isearch ends, the key runs after */
+      accept_prompt(a);
+      r = 0;
+    }
     if (r == 2) accept_prompt(a);
-    else if (r == 3) {                      /* Esc: throw it away */
+    else if (r == 3) {                      /* C-g: throw it away */
+      if (main_prompt == MP_ISEARCH) editor_isearch_done(a, 0);
       a->prompt_on = 0;
       a->prompt_actor = ACT_NONE;
       main_prompt = MP_NONE;
+      prompt_refresh(a);
+      msg(a, &c_dim, "quit");
       redraw(W_EDIT | W_PANEL);
     } else if (r == 1)
-      redraw(W_EDIT | W_PANEL);             /* the caret moved */
-    if (r >= 1) return;                     /* 0: a shortcut, keep going */
+      redraw(W_EDIT | W_PANEL);             /* the text or caret moved */
+    if (r >= 1) return;
   }
 
   /* 1b: a picker that is up takes the keyboard and the mouse */
   if (win == a->win_edit && picker_shown() && picker_key(a, e)) return;
 
-  /* 2: the shortcuts of the editor and the panel window */
-  if (ours) {
-    /* a "press again" only holds for the very next key */
-    if (!ctrl || (ks != XK_q && ks != XK_Q && ks != XK_w && ks != XK_W &&
-                  ks != XK_n && ks != XK_N))
-      a->quit_armed = new_armed = 0;
-    /*
-     * Text wins over shortcuts. With the caret inside a text object a "?"
-     * is the character the user asked for and not the help screen, and a
-     * Ctrl combination may be part of what the input method composes; so
-     * while typing only save and quit are kept alive - no layout and no
-     * input method produces those as text. Esc still leaves the text, the
-     * editor handles it itself below.
-     */
-    typing = !(a->editing && win == a->win_edit) ||
-             (ctrl && (ks == XK_s || ks == XK_S || ks == XK_q ||
-                       ks == XK_Q || ks == XK_w || ks == XK_W));
-    if (typing) {
-      if (ctrl) {
-        switch (ks) {
-        case XK_q: case XK_Q: case XK_w: case XK_W:
-          app_quit(a); return;
-        case XK_s: case XK_S:
-          if (shift) ask(a, MP_SAVEAS, "Save as: ",
-                         a->doc.path[0] ? a->doc.path : "untitled" DOC_EXT);
-          else app_save(a, NULL);
-          return;
-        case XK_o: case XK_O:
-          ask(a, MP_OPEN, "Open: ", a->doc.path[0] ? a->doc.path : "");
-          return;
-        case XK_n: case XK_N: cmd_new(a); return;
-        case XK_p: case XK_P: present_enter(a, a->cur); return;
-        case XK_z: case XK_Z: do_undo(a); return;
-        case XK_slash: do_help(a); return;
-        default: break;          /* not ours: give the key to the window */
-        }
-      } else if (ks == XK_question) {
-        do_help(a); return;
-      }
-    }
-  }
+  /* 2: the keymap of the editor and the slides window (keys.c) */
+  if (ours) { keys_press(a, e, win); return; }
 
-  /* 3: the window the key came from */
-  if (win == a->win_edit) editor_key(a, e);
-  else if (win == a->win_panel) panel_key(a, e);
-  else if (win == a->win_pres) present_key(a, e, W_PRES);
+  /* 3: the presentation windows keep their own simple keys */
+  if (win == a->win_pres) present_key(a, e, W_PRES);
   else if (win == a->win_presenter) present_key(a, e, W_PRESENTER);
 }
 
@@ -632,6 +589,18 @@ handle(XEvent *e)
   case FocusIn:
     /* one input context, but Arabic has to be typable in the panel too */
     if (app.xic) XSetICFocus(app.xic);
+    if (e->xfocus.detail != NotifyPointer &&
+        (e->xfocus.window == app.win_edit || e->xfocus.window == app.win_panel)) {
+      app.focus = e->xfocus.window;          /* its top bar turns blue */
+      redraw(W_EDIT | W_PANEL);
+    }
+    break;
+  case FocusOut:
+    if (e->xfocus.detail != NotifyPointer && e->xfocus.detail != NotifyInferior &&
+        e->xfocus.window == app.focus) {
+      app.focus = None;                      /* white, as fvwm draws it */
+      redraw(W_EDIT | W_PANEL);
+    }
     break;
   case ClientMessage:
     /* closing the palette would mean losing the tools: ignore it */
@@ -646,12 +615,28 @@ handle(XEvent *e)
 
 /* ------------------------------------------------------------------ loop */
 
+/* the editor's title follows the document: "veda - talk.veda" */
+static void
+update_title(void)
+{
+  static char last[PATH_MAX + 16];
+  char t[PATH_MAX + 16];
+  const char *p = app.doc.path, *base = strrchr(p, '/');
+
+  base = base ? base + 1 : (*p ? p : "untitled");
+  snprintf(t, sizeof t, APP_NAME " - %s", base);
+  if (!strcmp(t, last) || !app.win_edit) return;
+  snprintf(last, sizeof last, "%s", t);
+  set_title(app.win_edit, t);
+}
+
 static void
 flush(void)
 {
   int d = app.dirty;
 
   if (!d) return;
+  update_title();
   app.dirty = 0;
   if (d & (1 << W_EDIT)) editor_draw(&app);
   if (d & (1 << W_PANEL)) panel_draw(&app);
@@ -661,8 +646,8 @@ flush(void)
   XFlush(app.dpy);                    /* we poll the fd, so flush it */
 }
 
-/* how long a round may wait for input: the morph wants 80 fps, a caret
-   wants half a second, and nothing at all wants the CPU when the user is
+/* how long a round may wait for input: the morph wants 80 fps, the caret
+   of a text box blinks, and nothing at all wants the CPU when the user is
    looking at a slide - poll() then simply sleeps until something happens */
 static int
 idle_ms(void)
@@ -670,8 +655,8 @@ idle_ms(void)
   if (app.mode == MODE_PRESENT) return 12;
   if (focus_want) return 50;          /* a focus that is still on its way */
   if (app.editing) return 200;        /* the text caret blinks */
-  if (app.prompt_on) return 500;      /* the prompt caret blinks */
-  return -1;
+  return -1;                          /* the minibuffer caret is steady,
+                                         as in the other programs      */
 }
 
 static void
@@ -689,11 +674,10 @@ run(void)
     }
     if (app.mode == MODE_PRESENT) present_tick(&app, now_s());
     focus_retry();
-    /* a caret that never goes dark is not a caret: whatever is being typed
-       into is asked for a repaint on the blink, and nothing else is */
+    /* the caret of a text box blinks: the box being typed into is asked
+       for a repaint on the blink, and nothing else is (the minibuffer's
+       caret is steady and needs no round of its own) */
     if (app.editing) redraw(W_EDIT);
-    else if (app.prompt_on)
-      redraw(app.prompt_actor == ACT_PANEL ? W_PANEL : W_EDIT);
     flush();
     if (XPending(app.dpy)) continue;  /* do not wait for what is coming */
     pfd.revents = 0;
@@ -782,8 +766,8 @@ focus_retry(void)
 }
 
 /*
- * WM_NAME plus _NET_WM_NAME: the titles carry an em dash, and only the
- * EWMH property is defined to be UTF-8.
+ * WM_NAME plus _NET_WM_NAME: only the EWMH property is defined to be
+ * UTF-8, and a file name may be anything.
  */
 static void
 set_title(Window win, const char *title)
@@ -832,6 +816,45 @@ mk_win(int x, int y, int w, int h, int min_w, int min_h, const char *title)
     XFree(hints);
   }
   return win;
+}
+
+/*
+ * The window icon (_NET_WM_ICON): a slide on a stand, drawn the neon way
+ * of the tools window in c_accent, at the sizes window managers ask for.
+ * The property is ARGB, not premultiplied, one CARDINAL (a long) a pixel.
+ */
+static void
+set_icon(Window win)
+{
+  static const int px[] = { 16, 32, 48, 64, 128 };
+  unsigned long *data;
+  size_t n = 0, at = 0;
+
+  for (size_t i = 0; i < sizeof px / sizeof *px; i++)
+    n += 2 + (size_t)px[i] * (size_t)px[i];
+  data = xmalloc(n * sizeof *data);
+  for (size_t i = 0; i < sizeof px / sizeof *px; i++) {
+    cairo_surface_t *sf = icon_surface(IC_VEDA, px[i], &c_accent);
+    int stride;
+    unsigned char *p;
+    if (!sf) { free(data); return; }
+    cairo_surface_flush(sf);
+    stride = cairo_image_surface_get_stride(sf);
+    p = cairo_image_surface_get_data(sf);
+    data[at++] = (unsigned long)px[i];
+    data[at++] = (unsigned long)px[i];
+    for (int y = 0; y < px[i]; y++)
+      for (int x = 0; x < px[i]; x++) {
+        uint32_t v = *(uint32_t *)(p + y * stride + x * 4);
+        unsigned al = v >> 24, r = v >> 16 & 0xff, g = v >> 8 & 0xff, b = v & 0xff;
+        if (al) { r = r * 255 / al; g = g * 255 / al; b = b * 255 / al; }
+        data[at++] = (unsigned long)al << 24 | r << 16 | g << 8 | b;
+      }
+  }
+  XChangeProperty(app.dpy, win, XInternAtom(app.dpy, "_NET_WM_ICON", False),
+                  XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data,
+                  (int)n);
+  free(data);
 }
 
 /*
@@ -910,7 +933,7 @@ setup_x(void)
   tools.h = tool_h < edit.h ? tool_h : edit.h;
 
   app.win_tools = mk_win(tools.x, tools.y, tools.w, tools.h,
-                         tools.w, cell, "veda — tools");
+                         tools.w, cell, APP_NAME " - tools");
   set_no_focus(app.win_tools);
   app.tools_w = tools.w;
   app.tools_h = tools.h;
@@ -918,11 +941,11 @@ setup_x(void)
   app.win_edit = mk_win(edit.x, edit.y, edit.w, edit.h,
                         (int)(edit.w < MIN_W ? edit.w : MIN_W),
                         (int)(edit.h < MIN_H ? edit.h : MIN_H),
-                        "veda — editor");
+                        APP_NAME " - untitled");
   app.win_panel = mk_win(panel.x, panel.y, panel.w, panel.h,
                          (int)(panel.w < ui * 9.5 ? panel.w : ui * 9.5),
                          (int)(panel.h < ui * 14 ? panel.h : ui * 14),
-                         "veda — slides");
+                         APP_NAME " - slides");
   app.screen_w = edit.w;
   app.screen_h = edit.h;
   app.panel_w = panel.w;
@@ -938,6 +961,9 @@ setup_x(void)
                         XNFocusWindow, app.win_edit, NULL);
   if (!app.xic) app.xic = NULL;
 
+  set_icon(app.win_tools);
+  set_icon(app.win_edit);
+  set_icon(app.win_panel);
   XMapWindow(app.dpy, app.win_tools);
   XMapWindow(app.dpy, app.win_edit);
   XMapWindow(app.dpy, app.win_panel);
@@ -1112,6 +1138,13 @@ do_pdf(int argc, char **argv)
 }
 
 /* --------------------------------------------------------- --selftest */
+
+static void
+note_gone(gpointer data, GObject *obj)
+{
+  (void)obj;
+  *(int *)data = 1;
+}
 
 static int nfail;
 
@@ -1421,8 +1454,8 @@ selftest(void)
     cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                                      64, 64);
     cairo_t *cr = cairo_create(sf);
-    static const char *lbl[] = { "+ add", "-", ">", "master",
-                                 "Veda — press ? for help" };
+    static const char *lbl[] = { "add", "del", "down", "master",
+                                 "F1 help   M-x any command" };
     for (unsigned i = 0; i < sizeof lbl / sizeof *lbl; i++) {
       const double bp = bar_h * 0.28;
       double w = text_w(cr, lbl[i]);
@@ -1433,6 +1466,53 @@ selftest(void)
     }
     cairo_destroy(cr);
     cairo_surface_destroy(sf);
+  }
+
+  /* the keys are emacs's, and each place has its own meaning for some */
+  {
+    const char *c1 = keys_lookup("C-x C-s", CX_CANVAS);
+    const char *c2 = keys_lookup("M-<", CX_TEXT), *c3 = keys_lookup("M-<", CX_CANVAS);
+    const char *c4 = keys_lookup("C-f", CX_TEXT), *c5 = keys_lookup("C-f", CX_CANVAS);
+    check(c1 && !strcmp(c1, "save-buffer"), "C-x C-s saves (%s)", c1 ? c1 : "-");
+    check(c2 && c3 && !strcmp(c2, "beginning-of-text") && !strcmp(c3, "first-slide"),
+          "M-< is the start of the text while typing, the first slide else");
+    check(c4 && c5 && !strcmp(c4, "forward-char") && !strcmp(c5, "nudge-right"),
+          "C-f moves the caret in a text, the object on the canvas");
+    check(keys_is_prefix("C-x", CX_PANEL) && keys_is_prefix("C-c", CX_CANVAS) &&
+          !keys_is_prefix("C-x C-s", CX_CANVAS), "C-x and C-c are prefix keys");
+    check(keys_selfcheck() == 0, "every key names a command that exists");
+  }
+
+  /* --- a text scale lets go of the pango context it replaces */
+  {
+    cairo_surface_t *ts = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 8, 8);
+    cairo_t *tc = cairo_create(ts);
+    int gone = 0;
+    text_w(tc, "x");                       /* a layout on the old context */
+    g_object_weak_ref(G_OBJECT(a->pctx), note_gone, &gone);
+    setup_fonts(a);
+    text_w(tc, "x");                       /* the layout moves to the new */
+    check(gone, "a new font setup frees the old pango context");
+    cairo_destroy(tc);
+    cairo_surface_destroy(ts);
+  }
+
+  /* --- the kill ring: kills in a row join, M-y goes round */
+  {
+    const char *y;
+    kill_command_begin(); kill_push("one", 3, 1);
+    kill_command_begin(); kill_push(" two", 4, 1);   /* joins after   */
+    kill_command_begin(); kill_push("zero ", 5, -1); /* joins before  */
+    kill_command_begin();                            /* another command */
+    kill_command_begin(); kill_push("three", 5, 1);
+    kill_command_begin(); y = kill_yank();
+    check(!strcmp(y, "three"), "C-y yanks the newest kill (%s)", y);
+    kill_command_begin(); y = kill_yank_pop();
+    check(y && !strcmp(y, "zero one two"),
+          "kills in a row are one entry, M-y reaches it (%s)", y ? y : "-");
+    kill_command_begin(); kill_push("x", 1, 1);
+    kill_command_begin();
+    check(!kill_yank_pop(), "M-y does nothing when the key before was no yank");
   }
 
   for (int i = 0; i < s0->n; i++)
@@ -1506,7 +1586,7 @@ selftest(void)
   cairo_surface_destroy(srf);
 
   /* --- the three windows keep their proportions on any screen */
-  check(bar_h >= 20 && pad > 0 && pad <= bar_h,
+  check(bar_h >= 16 && pad > 0 && pad <= bar_h,
         "the interface follows the font: bar_h %.1f, pad %.1f", bar_h, pad);
   {
     static const int scr[][2] = { {640, 480}, {800, 600}, {1024, 768},
@@ -1530,7 +1610,11 @@ selftest(void)
            tools.y + edit.h <= sh2;
       check(ok, "%dx%d: tools %d + canvas %d + strip %d fit at x%d y%d",
             sw2, sh2, tools.w, edit.w, panel.w, tools.x, tools.y);
-      if (!i) small = panel.w, small_t = tools.w;
+      if (!i) {
+        int tw0, th0;                       /* the palette at this font */
+        tools_size((int)(was * 1.35), &tw0, &th0);
+        small = panel.w, small_t = tw0;
+      }
     }
     /*
      * A 4K panel at Xft.dpi 220 holds 2.3 times the pixels of the same panel
@@ -1585,8 +1669,8 @@ usage(FILE *f)
         "  --selftest          run the headless self test\n"
         "  -h, --help          this help\n"
         "\n"
-        "Ctrl+N new  Ctrl+O open  Ctrl+S save  Ctrl+Shift+S save as\n"
-        "Ctrl+P present  Ctrl+Z undo  Ctrl+Q quit  ? this help\n", f);
+        "The keys are emacs's: C-x C-f open  C-x C-s save  C-x C-w save as\n"
+        "C-c C-p present  C-/ undo  C-x C-c quit  M-x any command  F1 help\n", f);
 }
 
 int
@@ -1628,7 +1712,7 @@ main(int argc, char **argv)
 
   if (path) app_open_path(&app, path);
   else app_new_doc(&app);
-  msg(&app, &c_dim, "Veda — press ? for help");
+  app.message[0] = 0;              /* the bar shows "F1 help   M-x ..." */
   redraw(W_EDIT | W_PANEL);
   run();
   return 0;

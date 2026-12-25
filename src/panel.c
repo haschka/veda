@@ -1,5 +1,5 @@
 /*
- * panel.c - the Veda slide navigator: a toolbar, the document title, a
+ * panel.c - the Veda slide navigator: the top bar, a row of buttons, a
  * pinned master row and a scrollable list of slide thumbnails.
  *
  * Clicking a thumbnail selects its slide; pressing and dragging one
@@ -20,21 +20,26 @@
 
 /* Bands, not pixels: all three follow the UI font (bar_h, pad in util.c),
    so a label never runs into the thumbnail under it on any screen. */
-#define TITLE_H  (bar_h)        /* document title line under the toolbar  */
+#define TITLE_H  (bar_h)        /* the row of buttons under the top bar   */
 #define ROW_LBL  (bar_h)        /* room for the index label above a thumb */
 #define ROW_GAP  (2 * pad)      /* gap below a thumbnail                  */
 #define THUMB_MIN (bar_h * 1.2)   /* a thumbnail never gets smaller than this  */
 #define DRAG_TOL  (bar_h * 0.3)   /* px a press moves before it becomes a drag */
 #define BTN_PAD   (bar_h * 0.28)  /* room left and right of a toolbar label    */
-#define CARD_LW   (bar_h / 10)    /* the line around a thumbnail card          */
+#define CARD_LW   (lw)            /* the line around a thumbnail card          */
 
 /* ---------------------------------------------------------------- toolbar */
 
 enum { PB_ADD = 0, PB_DEL, PB_DUP, PB_UP, PB_DN, PB_MASTER, PB_SHOW, PB_N };
 
 static const char *pb_lbl[PB_N] = {
-  "+ add", "- del", "dup", "<", ">", "master", "show"
+  "add", "del", "dup", "up", "down", "master", "show"
 };
+static const char *pb_cmd[PB_N] = {
+  "new-slide", "delete-slide", "duplicate-slide", "move-slide-up",
+  "move-slide-down", "toggle-master", "present"
+};
+static int pb_hover = -1;             /* the button under the pointer    */
 
 typedef struct { int id; double x, y, w, h; } Btn;
 
@@ -135,18 +140,8 @@ thumb(App *a, Slide *s, int w, int h, int slot)
 static double
 ui_h(App *a)
 {
-  static double hgt;
-  PangoLayout *lay;
-  int w, h;
-  if (hgt > 0) return hgt;
-  if (!a->pctx) return bar_h;
-  lay = pango_layout_new(a->pctx);
-  if (a->ui_font) pango_layout_set_font_description(lay, a->ui_font);
-  pango_layout_set_text(lay, "Hgp", -1);
-  pango_layout_get_pixel_size(lay, &w, &h);
-  g_object_unref(lay);
-  hgt = h > 1 ? h : bar_h;
-  return hgt;
+  (void)a;
+  return line_h;
 }
 
 /* draw_text lays out a bar_h-tall box; this puts the text top at y */
@@ -207,6 +202,16 @@ idx_at(double y)
     return -1;
   i = (int)floor((y - view_y + scroll) / row_h);
   return i;
+}
+
+static void scroll_to_cur(App *a);
+
+/* another module moved a->cur (isearch): let the list follow it */
+void
+panel_show_cur(App *a)
+{
+  scroll_to_cur(a);
+  redraw(W_PANEL);
 }
 
 /* make room on screen for the current slide */
@@ -336,40 +341,30 @@ toggle_master(App *a)
 
 /* ---------------------------------------------------------------- drawing */
 
+/*
+ * The buttons under the top bar: words, dim, c_accent under the pointer,
+ * as INTERFACE.md has buttons. "master" is c_magenta while the master is
+ * being edited. A narrow window packs them tighter before it drops one.
+ */
 static void
-draw_toolbar(App *a, cairo_t *cr, double W)
+draw_toolbar(App *a, cairo_t *cr, double W, double y)
 {
-  double x = pad, sw, mw, sx, mx, bp = BTN_PAD;
+  double x = pad, gap = 2 * pad, need;
   n_btn = 0;
-  fill_rect(cr, 0, 0, W, bar_h, &c_bg2);
-  sw = text_w(cr, pb_lbl[PB_SHOW]) + 2 * bp, sx = W - pad - sw;
-  mw = text_w(cr, pb_lbl[PB_MASTER]) + 2 * bp, mx = sx - pad - mw;
-  /* A narrow panel must not eat buttons: pack them tighter until they
-     all fit, and only drop one when even that is too tight. */
   for (;;) {
-    double need = 0;
-    for (int i = 0; i <= PB_DN; i++)
-      need += text_w(cr, pb_lbl[i]) + 2 * bp;
-    if (need <= mx - 2 * pad || bp <= bar_h * 0.1)
-      break;
-    bp *= 0.75;
+    need = pad;
+    for (int i = 0; i < PB_N; i++) need += text_w(cr, pb_lbl[i]) + gap;
+    if (need <= W || gap <= pad / 2) break;
+    gap *= 0.75;
   }
-  for (int i = 0; i <= PB_DN; i++) {
-    double bw = text_w(cr, pb_lbl[i]) + 2 * bp;
-    if (x + bw > mx - pad) break;                    /* no room left */
-    btn[n_btn++] = (Btn){ i, x, 0, bw, bar_h };
-    draw_text(cr, pb_lbl[i], x + bp, 0, bw - 2 * bp, 0, &c_text);
-    x += bw;
-  }
-  if (mx > x + pad) {
-    btn[n_btn++] = (Btn){ PB_MASTER, mx, 0, mw, bar_h };
-    if (a->edit_master) fill_rect(cr, mx, 0, mw, bar_h, &c_sel);
-    draw_text(cr, pb_lbl[PB_MASTER], mx + bp, 0, mw - 2 * bp, 0,
-              a->edit_master ? &c_master : &c_text);
-  }
-  if (sx > mx + pad) {
-    btn[n_btn++] = (Btn){ PB_SHOW, sx, 0, sw, bar_h };
-    draw_text(cr, pb_lbl[PB_SHOW], sx + bp, 0, sw - 2 * bp, 0, &c_text);
+  for (int i = 0; i < PB_N; i++) {
+    double bw = text_w(cr, pb_lbl[i]);
+    const Color *c = i == pb_hover ? &c_accent
+                   : i == PB_MASTER && a->edit_master ? &c_master : &c_dim;
+    if (x + bw > W - pad) break;                    /* no room left */
+    btn[n_btn++] = (Btn){ i, x - gap / 2, y, bw + gap, TITLE_H };
+    draw_text(cr, pb_lbl[i], x, y, bw + 1, 0, c);
+    x += bw + gap;
   }
 }
 
@@ -381,9 +376,9 @@ draw_card(App *a, cairo_t *cr, Slide *s, int i, int slot, double y)
   cairo_surface_t *sf;
   char num[16];
   if (!s) return;
-  if (i < 0) { bd = lb_c = &c_master; snprintf(num, sizeof num, "MASTER"); }
-  else if (cur) { bd = &c_accent; lb_c = &c_fg; snprintf(num, sizeof num, "%02d", i + 1); }
-  else { bd = &c_frame; lb_c = &c_dim; snprintf(num, sizeof num, "%02d", i + 1); }
+  if (i < 0) { bd = lb_c = &c_master; snprintf(num, sizeof num, "master"); }
+  else if (cur) { bd = &c_accent; lb_c = &c_accent; snprintf(num, sizeof num, "%02d", i + 1); }
+  else { bd = &c_grid; lb_c = &c_dim; snprintf(num, sizeof num, "%02d", i + 1); }
   lb(a, cr, num, pad, y, thumb_w, 0, lb_c);
   sf = thumb(a, s, (int)thumb_w, (int)thumb_h, slot < 0 ? 0 : slot);
   if (sf) {
@@ -392,7 +387,10 @@ draw_card(App *a, cairo_t *cr, Slide *s, int i, int slot, double y)
     cairo_paint(cr);
     cairo_restore(cr);
   }
-  outline(cr, pad, y + ROW_LBL, thumb_w, thumb_h, CARD_LW, bd, 0);
+  /* the current card: its fill tint is the slide itself, so the
+     selection is the c_accent outline, twice as wide as the others */
+  outline(cr, pad - lw, y + ROW_LBL - lw, thumb_w + 2 * lw, thumb_h + 2 * lw,
+          (cur || (i < 0 && a->edit_master)) ? 2 * CARD_LW : CARD_LW, bd, 0);
 }
 
 void
@@ -400,7 +398,7 @@ panel_draw(App *a)
 {
   Doc *d = &a->doc;
   int W = a->panel_w, H = a->panel_h;
-  double lh, ty, rw, lx;
+
   cairo_t *cr;
 
   if (!a->dpy || !a->win_panel) return;
@@ -445,25 +443,18 @@ panel_draw(App *a)
   }
   cairo_restore(cr);
 
-  /* --- title line: file name left, slide count right */
-  lh = ui_h(a);
-  ty = bar_h + (TITLE_H - lh) / 2;
+  /* --- the frame: top bar, buttons, completions, bottom bar */
   {
-    const char *base = d->path[0] ? strrchr(d->path, '/') : NULL;
-    char name[PATH_MAX + 2], cnt[32];
-    base = base ? base + 1 : (d->path[0] ? d->path : "untitled");
-    snprintf(name, sizeof name, "%s%s", base, d->dirty ? "*" : "");
-    if (d->n == 1) snprintf(cnt, sizeof cnt, "%d slide", d->n);
-    else snprintf(cnt, sizeof cnt, "%d slides", d->n);
-    rw = text_w(cr, cnt);
-    lx = W - pad - rw;
-    lb(a, cr, name, pad, ty, lx - 2 * pad, 0, &c_dim);
-    lb(a, cr, cnt, lx, ty, rw + 1, 0, &c_dim);
-  }
+    char cnt[32];
 
-  /* --- bars */
-  draw_toolbar(a, cr, W);
-  msg_bar_draw(a, cr, 0, H - bar_h, W);
+    snprintf(cnt, sizeof cnt, "%d/%d", a->edit_master ? 0 : a->cur + 1, d->n);
+    top_bar_draw(a, cr, a->win_panel, W, "slides", 0,
+                 a->edit_master ? "master" : NULL, &c_master, cnt);
+    fill_rect(cr, 0, bar_h, W, TITLE_H, &c_bg);
+    draw_toolbar(a, cr, W, bar_h);
+    completions_draw(a, cr, W_PANEL, H - bar_h, W);
+    bottom_bar_draw(a, cr, W_PANEL, H - bar_h, W, NULL, NULL, NULL);
+  }
 
   cairo_destroy(cr);
   buf_end(a, WB_PANEL);
@@ -556,26 +547,15 @@ panel_button(App *a, XButtonEvent *e, int press)
     return;
   }
 
-  if (e->y < bar_h) {                             /* toolbar eats presses */
+  if (e->y < bar_h) return;                       /* the top bar */
+  if (e->y < bar_h + TITLE_H) {                   /* the buttons */
     if (e->button == Button1) {
       int id = btn_at(e->x, e->y);
-      if (id < 0) return;
-      switch (id) {
-      case PB_ADD:    add_slide(a); break;
-      case PB_DEL:    del_slide(a); break;
-      case PB_DUP:    dup_slide(a); break;
-      case PB_UP:     move_slide(a, -1); break;
-      case PB_DN:     move_slide(a, 1); break;
-      case PB_MASTER: toggle_master(a); break;
-      case PB_SHOW:   present_enter(a, a->cur); return;
-      default: return;
-      }
-      redraw(W_EDIT | W_PANEL);
+      if (id >= 0) keys_run(a, pb_cmd[id]);       /* the same commands */
     }
     return;
   }
   if (e->y >= H - bar_h) return;                  /* the message bar */
-  if (e->y < bar_h + TITLE_H) return;             /* title line */
   if (e->y < view_y) {                            /* pinned master row */
     if (e->button == Button1 && d->master) {
       toggle_master(a);
@@ -616,6 +596,18 @@ panel_motion(App *a, XMotionEvent *e)
   Doc *d = &a->doc;
   double y = e->y;
 
+  {
+    int h = y >= bar_h && y < bar_h + TITLE_H ? btn_at(e->x, y) : -1;
+    if (h != pb_hover) {
+      pb_hover = h;
+      if (h >= 0) {
+        char k[64];
+        keys_for(pb_cmd[h], 0, k, sizeof k);
+        msg(a, &c_dim, "%s%s%s%s", pb_cmd[h], *k ? " (" : "", k, *k ? ")" : "");
+      }
+      redraw(W_PANEL);
+    }
+  }
   if (panning) {
     scroll = pan_s0 - (y - pan_y0);
     clamp_scroll(a);
@@ -639,74 +631,39 @@ panel_motion(App *a, XMotionEvent *e)
   redraw(W_PANEL);
 }
 
+/* the commands of the slides, keys.c names them; arg is a count */
 void
-panel_key(App *a, XKeyEvent *e)
+panel_cmd(App *a, int op, int arg)
 {
   Doc *d = &a->doc;
-  char buf[32];
-  KeySym ks = NoSymbol;
-  int n, ctrl, k = 0, step = 0;
+  int n = arg > 0 ? arg : 1;
 
-  if (e->type != KeyPress || a->prompt_on) return;   /* util.c owns it */
-  n = im_lookup(a, e, buf, (int)sizeof buf - 1, &ks);
-  if (n < 0) { buf[0] = 0; n = 0; }
-  if (ks == NoSymbol && n <= 0) return;
-  ctrl = e->state & ControlMask;
-  k = ks < 128 ? tolower((int)ks) : 0;
-  if (ctrl && !k && n > 0 && (unsigned char)buf[0] >= 1 &&
-      (unsigned char)buf[0] <= 26)
-    k = 'a' + buf[0] - 1;
-
-  switch (ks) {
-  case XK_Up:    step = -1; break;
-  case XK_Down:  step =  1; break;
-  case XK_Prior: step = -3; break;
-  case XK_Next:  step =  3; break;
-  case XK_Delete: case XK_BackSpace:
-    if (d->n) del_slide(a);
-    redraw(W_EDIT | W_PANEL);
-    return;
-  case XK_Return: case XK_KP_Enter:
-    present_enter(a, a->cur);
-    redraw(W_EDIT | W_PANEL);
-    return;
-  default:
+  if (a->editing && op != PC_QUIT) editor_cmd(a, ET_FINISH, 0);
+  layout(a);
+  switch (op) {
+  case PC_NEXT: case PC_PREV: case PC_FIRST: case PC_LAST:
+    if (a->edit_master) a->edit_master = 0;       /* they pick slides */
+    if (!d->n) break;
+    select_slide(a, op == PC_FIRST ? 0 : op == PC_LAST ? d->n - 1
+                    : a->cur + (op == PC_NEXT ? n : -n));
     break;
+  case PC_ADD:    add_slide(a); break;
+  case PC_DEL:    if (d->n) del_slide(a); break;
+  case PC_DUP:    dup_slide(a); break;
+  case PC_UP:     move_slide(a, -1); break;
+  case PC_DOWN:   move_slide(a, 1); break;
+  case PC_MASTER: toggle_master(a); break;
+  case PC_QUIT:                     /* C-g drops a running thumb drag */
+    if (a->thumb_drag) {
+      a->thumb_drag = 0;
+      a->thumb_from = a->thumb_to = -1;
+      press_idx = -1;
+      a->drag = DRAG_NONE;
+    }
+    break;
+  default: break;
   }
-  if (step) {
-    if (a->edit_master) a->edit_master = 0;       /* arrows pick slides */
-    if (a->cur < 0) a->cur = 0;
-    if (a->cur > d->n - 1) a->cur = d->n - 1;
-    select_slide(a, a->cur + step);
-    redraw(W_EDIT | W_PANEL);
-    return;
-  }
-
-  if (ctrl) {
-    if (k == 'd') dup_slide(a);
-    else return;          /* Ctrl+N stays the global "new presentation" */
-    redraw(W_EDIT | W_PANEL);
-    return;
-  }
-  if (k == 'n') {                       /* a new blank slide */
-    add_slide(a);
-    redraw(W_EDIT | W_PANEL);
-    return;
-  }
-  if (k == 'm') {
-    toggle_master(a);
-    redraw(W_EDIT | W_PANEL);
-    return;
-  }
-  /* Escape drops a running thumb drag; anything else is not ours */
-  if (ks == XK_Escape && a->thumb_drag) {
-    a->thumb_drag = 0;
-    a->thumb_from = a->thumb_to = -1;
-    press_idx = -1;
-    a->drag = DRAG_NONE;
-    redraw(W_PANEL);
-    return;
-  }
+  redraw(W_EDIT | W_PANEL);
 }
 
 /*

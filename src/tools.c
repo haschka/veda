@@ -20,36 +20,38 @@
 /* cell.act: < 100 is a Tool id, >= 100 an ACT_* command, SEP a hairline */
 #define SEP       (-1)
 
+/* tip: the command a click runs, so the status bar can name it and its
+   keys (keys.c), as M-x and the help do */
 typedef struct { int icon; int act; const char *tip; } Cell;
 
 static const Cell cell[] = {
-  { IC_SEL,   TOOL_SELECT,  "Select - V"                 },
-  { IC_TXT,   TOOL_TEXT,    "Text - T: click the canvas" },
-  { IC_RECT,  TOOL_RECT,    "Rectangle - R"              },
-  { IC_RRECT, TOOL_RRECT,   "Rounded rectangle - Q"      },
-  { IC_ELL,   TOOL_ELLIPSE, "Ellipse - E"                },
-  { IC_LINE,  TOOL_LINE,    "Line - L"                   },
-  { IC_ARROW, TOOL_ARROW,   "Arrow - A"                  },
-  { IC_TRI,   TOOL_TRI,     "Triangle"                   },
-  { IC_STAR,  TOOL_STAR,    "Star"                       },
-  { IC_IMG,   ACT_IMG,      "Insert image..."            },
-  { IC_SVG,   ACT_SVG,      "Insert SVG..."              },
-  { 0,        SEP,          NULL                         },
-  { IC_DUP,   ACT_DUP,      "Duplicate - Ctrl+D"         },
-  { IC_DEL,   ACT_DEL,      "Delete - Del"               },
-  { IC_FR,    ACT_FR,       "Bring forward - ]"          },
-  { IC_BK,    ACT_BK,       "Send backward - ["          },
-  { IC_NOFILL,ACT_NOFILL,   "Toggle fill"                },
-  { IC_STROKE,ACT_STROKE,   "Outline width..."           },
-  { 0,        SEP,          NULL                         },
-  { IC_FONT,  ACT_FONT,     "Font..."                    },
-  { IC_SIZE,  ACT_SIZE,     "Font size..."               },
-  { IC_CLR,   ACT_CLR,      "Color (hex)..."             },
-  { IC_DIR,   ACT_DIR,      "Toggle RTL paragraph - D"   },
-  { IC_ALN_L, ACT_ALN_L,    "Align left"                 },
-  { IC_ALN_C, ACT_ALN_C,    "Align center"               },
-  { IC_ALN_R, ACT_ALN_R,    "Align right"                },
-  { IC_FIT,   ACT_FIT,      "Fit slide to window"        },
+  { IC_SEL,   TOOL_SELECT,  "tool-select"            },
+  { IC_TXT,   TOOL_TEXT,    "tool-text"              },
+  { IC_RECT,  TOOL_RECT,    "tool-rectangle"         },
+  { IC_RRECT, TOOL_RRECT,   "tool-rounded-rectangle" },
+  { IC_ELL,   TOOL_ELLIPSE, "tool-ellipse"           },
+  { IC_LINE,  TOOL_LINE,    "tool-line"              },
+  { IC_ARROW, TOOL_ARROW,   "tool-arrow"             },
+  { IC_TRI,   TOOL_TRI,     "tool-triangle"          },
+  { IC_STAR,  TOOL_STAR,    "tool-star"              },
+  { IC_IMG,   ACT_IMG,      "insert-image"           },
+  { IC_SVG,   ACT_SVG,      "insert-svg"             },
+  { 0,        SEP,          NULL                     },
+  { IC_DUP,   ACT_DUP,      "duplicate-object"       },
+  { IC_DEL,   ACT_DEL,      "delete-object"          },
+  { IC_FR,    ACT_FR,       "bring-forward"          },
+  { IC_BK,    ACT_BK,       "send-backward"          },
+  { IC_NOFILL,ACT_NOFILL,   "toggle-fill"            },
+  { IC_STROKE,ACT_STROKE,   "outline-width"          },
+  { 0,        SEP,          NULL                     },
+  { IC_FONT,  ACT_FONT,     "font-picker"            },
+  { IC_SIZE,  ACT_SIZE,     "font-picker"            },
+  { IC_CLR,   ACT_CLR,      "color-picker"           },
+  { IC_DIR,   ACT_DIR,      "toggle-direction"       },
+  { IC_ALN_L, ACT_ALN_L,    "align-left"             },
+  { IC_ALN_C, ACT_ALN_C,    "align-center"           },
+  { IC_ALN_R, ACT_ALN_R,    "align-right"            },
+  { IC_FIT,   ACT_FIT,      "toggle-fit"             },
 };
 enum { N_CELL = sizeof cell / sizeof *cell };
 
@@ -103,7 +105,7 @@ layout(App *a)
   for (int i = 0; i < (int)N_CELL; i++)
     cbox[i] = cell[i].act == SEP
       ? (Box){ 0, pad + crow[i] * c + cnsep[i] * pad + pad / 2,
-               a->tools_w, 1 }                     /* hairline, 1px */
+               a->tools_w, lw }                    /* a hairline */
       : (Box){ pad + ccol[i] * (c + pad),
                pad + crow[i] * c + cnsep[i] * pad, c, c };
   return c;
@@ -203,15 +205,7 @@ tools_button(App *a, XButtonEvent *e, int press)
   i = cell_at(a, e->x, e->y);
   if (i < 0) return;
   cl = &cell[i];
-  if (cl->act < 100) {                       /* a tool: picked, no action */
-    a->tool = (Tool)cl->act;
-    msg(a, &c_dim, "%s", cl->tip);
-    redraw(W_EDIT);
-    redraw(W_TOOLS);
-    return;
-  }
-  editor_action(a, cl->act);                 /* marks what it changed     */
-  redraw(W_TOOLS);
+  keys_run(a, cl->tip);                      /* the command of the button */
 }
 
 void
@@ -221,7 +215,11 @@ tools_motion(App *a, XMotionEvent *e)
 
   if (i == a->tools_hover) return;
   a->tools_hover = i;
-  if (i >= 0) msg(a, &c_dim, "%s", cell[i].tip);
+  if (i >= 0) {
+    char k[96];
+    keys_for(cell[i].tip, 0, k, sizeof k);
+    msg(a, &c_dim, "%s%s%s%s", cell[i].tip, *k ? " (" : "", k, *k ? ")" : "");
+  }
   redraw(W_EDIT);
   redraw(W_TOOLS);
 }
@@ -264,11 +262,14 @@ tools_draw(App *a)
       fill_rect(cr, b.x, b.y, b.w, b.h, &c_grid);
       continue;
     }
+    /* the tool in use as a current row: c_hdr_sel and an accent line;
+       the one under the pointer only gets a dim line */
     if ((cl->act < 100 && a->tool == (Tool)cl->act) ||
-        (cl->act == ACT_FIT && a->view_fit))
-      fill_rect(cr, b.x, b.y, b.w, b.h, &c_sel);
-    if (a->tools_hover == i)
-      outline(cr, b.x, b.y, b.w, b.h, 1, &c_grid, 0);
+        (cl->act == ACT_FIT && a->view_fit)) {
+      fill_rect(cr, b.x, b.y, b.w, b.h, &c_hdr_sel);
+      outline(cr, b.x, b.y, b.w, b.h, lw, &c_accent, 0);
+    } else if (a->tools_hover == i)
+      outline(cr, b.x, b.y, b.w, b.h, lw, &c_dim, 0);
 
     tint = cell_tint(a, cl, &buf);
     ic = icon_surface(cl->icon, px, tint);   /* owned by the icon cache */

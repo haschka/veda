@@ -116,7 +116,7 @@ static void ensure_list(App *a);
 static void
 geom(App *a, int w, int h)
 {
-  double avail = h - bar_h - 2 * pad;      /* the canvas above the bar    */
+  double avail = h - 2 * bar_h - 2 * pad;  /* the canvas between the bars */
   int r1, r2, rows;
 
   row_h = ROW_H;
@@ -140,8 +140,8 @@ geom(App *a, int w, int h)
     rows = 1 + (n_doc_c ? 1 : 0) + r1 + 1 + r2 + 1;
     p_h = rows * row_h + 2 * pad;
     p_y = h - bar_h - pad - p_h;
-    if (p_y < pad) {                  /* taller than the canvas: clip it   */
-      p_y = pad;
+    if (p_y < bar_h + pad) {          /* taller than the canvas: clip it   */
+      p_y = bar_h + pad;
       p_h = avail > 0 ? avail : 0;
     }
     y_lbl1 = p_y + pad + row_h;
@@ -156,8 +156,8 @@ geom(App *a, int w, int h)
     if (p_h > avail) p_h = avail;
     if (p_h < 0) p_h = 0;
     p_y = h - bar_h - pad - p_h;
-    if (p_y < pad) {
-      p_y = pad;
+    if (p_y < bar_h + pad) {
+      p_y = bar_h + pad;
       p_h = avail > 0 ? avail : 0;
     }
     y_list = p_y + pad + row_h;                   /* below the caption     */
@@ -427,13 +427,13 @@ picker_open(App *a, int which)
         break;
       }
     }
-    msg(a, &c_dim, "pick a color; it stays up, Esc closes it");
+    msg(a, &c_dim, "pick a color - it stays up, C-g closes it");
   } else {
     editor_current_font(a, cur, (int)sizeof cur, NULL);
     for (int i = 0; i < n_vis; i++)
       if (same_fam(fam_name(i), cur)) { hot = i; break; }
     scroll_to_hot();
-    msg(a, &c_dim, "type to filter, Return applies the font, Esc closes");
+    msg(a, &c_dim, "type to filter - RET applies the font, C-g closes");
   }
   redraw(W_EDIT);
 }
@@ -567,6 +567,21 @@ picker_key(App *a, XKeyEvent *e)
   is = im_lookup(a, e, buf, (int)sizeof buf - 1, &ks);
   if (is < 0) is = 0;
   buf[is] = 0;
+  /* emacs's keys move in the panel too: C-g leaves it */
+  if (e->state & ControlMask)
+    switch (ks) {
+    case XK_g: ks = XK_Escape; break;
+    case XK_n: ks = XK_Down; break;
+    case XK_p: ks = XK_Up; break;
+    case XK_f: ks = XK_Right; break;
+    case XK_b: ks = XK_Left; break;
+    case XK_v: ks = XK_Next; break;
+    case XK_a: ks = XK_Home; break;
+    case XK_e: ks = XK_End; break;
+    case XK_m: case XK_j: ks = XK_Return; break;
+    default: break;
+    }
+  else if ((e->state & (Mod1Mask | Mod4Mask)) && ks == XK_v) ks = XK_Prior;
 
   switch (ks) {
   /* a bare modifier press is not a key of ours */
@@ -631,7 +646,7 @@ static void
 row_back(cairo_t *cr, double y, int id)
 {
   if (id >= 0 && (id == hot || id == hover))
-    fill_rect(cr, p_x, y, p_w, row_h, &c_sel);
+    fill_rect(cr, p_x, y, p_w, row_h, &c_hdr_sel);
 }
 
 /* the caption line: the panel's name left, its value or hint right */
@@ -814,7 +829,7 @@ picker_draw(App *a, cairo_t *cr, int w, int h)
   pango_cairo_update_context(cr, a->pctx);
 
   /* opaque: no part of the slide may show through the panel */
-  fill_rect(cr, p_x, p_y, p_w, p_h, &c_bg2);
+  fill_rect(cr, p_x, p_y, p_w, p_h, &c_bg);
 
   cairo_save(cr);
   cairo_rectangle(cr, p_x, p_y, p_w, p_h);
@@ -823,5 +838,5 @@ picker_draw(App *a, cairo_t *cr, int w, int h)
   else draw_font(a, cr);
   cairo_restore(cr);
 
-  outline(cr, p_x, p_y, p_w, p_h, HAIR, &c_grid, 0);
+  outline(cr, p_x, p_y, p_w, p_h, lw, &c_accent, 0);   /* fvwm's menus */
 }

@@ -413,6 +413,20 @@ static void ic_stroke(cairo_t *cr, int pass) {
   }
 }
 
+/*
+ * The window icon: a slide on a stand - the screen, a line of content on
+ * it, and the three legs of an easel under it.
+ */
+static void ic_veda(cairo_t *cr, int pass) {
+  box_path(cr, 3.6, 4.0, 16.8, 10.4);              /* the slide    */
+  ln(cr,  6.6,  8.0, 13.2,  8.0);                  /* a title      */
+  ln(cr,  6.6, 11.0, 10.8, 11.0);                  /* and a line   */
+  ln(cr, 12.0, 14.4,  7.4, 20.6);                  /* the legs     */
+  ln(cr, 12.0, 14.4, 16.6, 20.6);
+  ln(cr, 12.0, 14.4, 12.0, 19.0);
+  neon(cr, pass);
+}
+
 /* ---------------------------------------------------------------- table */
 
 typedef void (*IconFn)(cairo_t *cr, int pass);
@@ -426,7 +440,7 @@ static const IconFn icon_fn[IC_N] = {
   [IC_FONT]  = ic_font,   [IC_SIZE]  = ic_size,  [IC_CLR]   = ic_clr,
   [IC_DIR]   = ic_dir,    [IC_FIT]   = ic_fit,
   [IC_ALN_L] = ic_aln_l,  [IC_ALN_C] = ic_aln_c, [IC_ALN_R] = ic_aln_r,
-  [IC_NOFILL]= ic_nofill, [IC_STROKE]= ic_stroke
+  [IC_NOFILL]= ic_nofill, [IC_STROKE]= ic_stroke, [IC_VEDA] = ic_veda
 };
 
 /* halo and core over the same geometry, at px x px device pixels */

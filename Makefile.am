@@ -2,6 +2,7 @@
 # included (subdir-objects, see configure.ac), lands in this directory.
 
 bin_PROGRAMS = veda
+dist_man_MANS = veda.1
 
 veda_SOURCES = \
 	src/veda.h		\
@@ -14,6 +15,7 @@ veda_SOURCES = \
 	src/tools.c		\
 	src/icons.c		\
 	src/picker.c		\
+	src/keys.c		\
 	src/main.c
 
 veda_CPPFLAGS = -I$(srcdir)/src
